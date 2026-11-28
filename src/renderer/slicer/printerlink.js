@@ -147,6 +147,31 @@ export async function sendGcode(cfg, file, { start = false, onProgress } = {}) {
   } finally { await duetDisconnect(cfg, c); }
 }
 
+/**
+ * Emergency stop: halt the printer at once (M112). Heaters and motors go off and the print is lost;
+ * the firmware has to be restarted before the next print. Returns what to tell the person.
+ */
+export async function emergencyStop(cfg) {
+  if (cfg.kind === 'moonraker') {
+    const r = await request(cfg, '/printer/emergency_stop', { method: 'POST', headers: key(cfg) });
+    if (!r.ok) fail(r, 'Moonraker did not take the emergency stop');
+    return 'Emergency stop sent: Klipper has halted the printer. Restart the firmware (FIRMWARE_RESTART in Mainsail or Fluidd) before printing again.';
+  }
+  if (cfg.kind === 'octoprint') {
+    // OctoPrint sends M112 straight away, ahead of anything queued
+    const r = await request(cfg, '/api/printer/command', { method: 'POST', headers: { 'Content-Type': 'application/json', ...key(cfg) }, body: JSON.stringify({ commands: ['M112'] }) });
+    if (!r.ok) fail(r, 'OctoPrint did not take the emergency stop');
+    return 'Emergency stop sent: the printer has halted. Reset it (or power it off and on) and reconnect OctoPrint before printing again.';
+  }
+  const c = await duetConnect(cfg);
+  try {
+    const sh = c.session ? { 'X-Session-Key': c.session } : {};
+    const r = c.mode === 'rr' ? await request(cfg, `/rr_gcode?gcode=${encodeURIComponent('M112')}`) : await request(cfg, '/machine/code', { method: 'POST', headers: { 'Content-Type': 'text/plain', ...sh }, body: 'M112' });
+    if (!r.ok) fail(r, 'The Duet did not take the emergency stop');
+  } finally { duetDisconnect(cfg, c); }
+  return 'Emergency stop sent: the Duet has halted. Send M999 (or reset the board) before printing again.';
+}
+
 // ------------------------------------------------------------------ live status
 /**
  * What the printer is doing now, in one shape for every firmware:

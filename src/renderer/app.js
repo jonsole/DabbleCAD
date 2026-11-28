@@ -180,6 +180,7 @@ export class App {
     this.laser = new LaserWorkspace(this, this.laserRoot);
     this.slicer = new SlicerWorkspace(this, this.slicerRoot);
     this.modeSeg.before(this.slicer.modeSeg);
+    this.slicer.modeSeg.after(this.slicer.stopBtn);
     this.ai = new AiWindow(this);
     this.ai.sync();
     this._syncThemeButton();
