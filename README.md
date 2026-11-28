@@ -194,6 +194,11 @@ storage instead and are separate from the desktop library.
   CuraEngine is AGPL-3.0, so it is not bundled: it is a separate package
   (<https://github.com/jonsole/DabbleCAD-curaengine>) loaded at run time from the address in
   `src/renderer/config.js`, which keeps this repository Apache-2.0.
+- **Emergency stop:** once a printer connection is set up (Klipper/Moonraker, OctoPrint or Duet), a red
+  **Emergency stop** button sits in the Slicer's top bar and at the top of the Monitor card. One click halts
+  the printer (M112): heaters and motors go off and the print is lost, and the printer needs a firmware
+  restart afterwards. If the stop can't reach the printer, the app says so; use the printer's own stop or
+  power switch.
 - **Open in slicer:** send the design straight to your slicer from the Export dialog.
 - A getting-started guide on first launch (reopen it from the **?** button).
 - Blocks and Bricks views.
