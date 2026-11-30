@@ -262,6 +262,38 @@ await shot('s-final');
   check('density-back', !document.documentElement.dataset.density && app.settings.density === 'comfortable' && Math.abs(tb() - h0) < 0.5);
   document.querySelector('.modal-head .btn').click(); await wait(60);
 }
+// the Properties card stays inside the view: put at the far right, then the view narrows
+{
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const s = add('sphere', 0, 0); ed.select([s.id]); await wait(120);
+  const card = app.inspectorEl, head = card.querySelector('.insp-head');
+  const r0 = card.getBoundingClientRect(), hr = head.getBoundingClientRect();
+  const drag = (toX, toY) => {
+    const at = { clientX: hr.left + 30, clientY: hr.top + 10 };
+    head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 9, button: 0, buttons: 1, ...at }));
+    card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, buttons: 1, clientX: toX, clientY: toY }));
+    card.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: toX, clientY: toY }));
+  };
+  drag(hr.left + 30 + 5000, hr.top + 10);   // as far right as it goes
+  await wait(60);
+  const inView = () => { const c = card.getBoundingClientRect(), v = card.parentElement.getBoundingClientRect(); return c.right <= v.right + 1 && c.left >= v.left - 1 && c.width > 100; };
+  const right1 = card.getBoundingClientRect().right;
+  check('card-far-right', inView(), [card.getBoundingClientRect().right, card.parentElement.getBoundingClientRect().right]);
+  // the test window is hidden, so it draws no frames and size watchers don't run: a window
+  // resize event stands in for them (both place the card again)
+  const relayout = async () => { window.dispatchEvent(new Event('resize')); await wait(100); };
+  app.toggleOutliner(); await wait(150); await relayout();   // the view gets narrower
+  check('card-kept-in-view', inView(), [card.getBoundingClientRect().right, card.parentElement.getBoundingClientRect().right, card.parentElement.className, card.parentElement.clientWidth, card.offsetParent && card.offsetParent.className, card.getAttribute('style'), card.offsetWidth]);
+  app.toggleOutliner(); await wait(150); await relayout();   // and wider again: back where it was put
+  check('card-back-in-place', Math.abs(card.getBoundingClientRect().right - right1) < 2, [card.getBoundingClientRect().right, right1]);
+  // put it back where it started for the checks that follow
+  const r1 = card.getBoundingClientRect(), h1 = head.getBoundingClientRect();
+  head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 9, button: 0, buttons: 1, clientX: h1.left + 30, clientY: h1.top + 10 }));
+  card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, buttons: 1, clientX: h1.left + 30 + (r0.left - r1.left), clientY: h1.top + 10 + (r0.top - r1.top) }));
+  card.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 }));
+  await wait(60);
+  check('card-moved-back', Math.abs(card.getBoundingClientRect().left - r0.left) < 2, [card.getBoundingClientRect().left, r0.left]);
+}
 // real dimensions of the basic shapes, in mm (Dimensions section): typed, linked, refused
 {
   ed.load(lib.doc.newDoc()); await wait(60);
