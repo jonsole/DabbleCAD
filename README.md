@@ -184,6 +184,9 @@ storage instead and are separate from the desktop library.
   and `sqrt`, `min`, `max`, `round`, `floor`, `ceil`, `sin`, `cos`, `tan`. A linked size is the shape's
   own size, so it stays right when the shape is turned or grouped. Typing a plain number, or dragging
   the shape, ends a link (Undo brings it back).
+  Shape options (Sides, Steps, Wall Thickness...), the radius for all edges, the radius of edges
+  rounded with the Edges tool, and the size boxes on the handles take formulas and links too. Pattern's
+  boxes take formulas with variables, worked out when the pattern is made.
 - **Context strip:** what you can do with the selection (copy, delete, group, align, mirror,
   split, pattern, drop, Properties) floats in a small strip at the top of the view, as in
   ElectroCAD; the toolbar keeps only what always applies. Drag the strip's grip to move it;

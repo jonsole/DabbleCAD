@@ -26,7 +26,6 @@ import { settingsDialog, gridDialog, exportDialog, shortcutsDialog, welcomeDialo
 import { newDoc, serializeDoc, deserializeDoc, uid, walk, countShapes } from './core/doc.js';
 import { initFonts, ensureFont } from './core/fonts.js';
 import { kindName } from './core/shapes.js';
-import { linkLabel } from './core/variables.js';
 import { importFiles, exportModel, IMPORT_FILTERS, extrusionNode, dataUrlToBytes } from './core/io.js';
 import { LaserWorkspace } from './laser/workspace.js';
 import { SlicerWorkspace } from './slicer/workspace.js';
@@ -207,7 +206,8 @@ export class App {
       const say = (list, why) => {
         if (!list.length) return;
         const first = list[0];
-        const what = `${first.name ? first.name + ': ' : ''}${linkLabel(first.key)}`;
+        const node = ed.node(first.id) || null;
+        const what = `${first.name ? first.name + ': ' : ''}${ed.linkName(first.key, node)}`;
         toast(list.length === 1 ? `${what} ${why}` : `${what} and ${list.length - 1} more ${why.replace(/^is/, 'are')}`, 'info', 5000);
       };
       say(broken, `is no longer linked to ${broken[0] ? broken[0].f : ''} (Undo keeps the link)`);

@@ -1,12 +1,12 @@
 // Editor: owns the document, selection, tools and every modelling command.
 import * as THREE from 'three';
 import { History, cloneNode, makeGroup, makeShape, mat4, uid, newDoc } from './core/doc.js';
-import { kindName } from './core/shapes.js';
+import { kindName, KINDS } from './core/shapes.js';
 import { getGeometry, expandBox, getEdges, measure, nodeEdgeData, edgeRoundIndex, stats as geoStats } from './core/geometry.js';
 import { toast } from './ui/dom.js';
 import { PartTool } from './parttool.js';
 import * as V from './core/variables.js';
-import { parse as parseExpr, evalFormula, usesVariables, renameIn, badName, normalize as normalizeExpr, UNIT_MM } from './core/expr.js';
+import { parse as parseExpr, evalFormula, usesVariables, renameIn, badName, normalize as normalizeExpr, UNIT_MM, ExprError, variablesIn } from './core/expr.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -539,7 +539,7 @@ export class Editor extends Emitter {
     const next = [];
     (node.edgeRounds || []).forEach((e, k) => {
       if (!replace.has(k)) next.push(e);
-      else if (shape) next.push({ sig: d.sigs[replace.get(k)], r, t });
+      else if (shape) next.push({ ...(e.link ? { link: e.link } : {}), sig: d.sigs[replace.get(k)], r, t });
     });
     const added = shape ? picked.filter((i) => idx[i] === undefined).map((i) => ({ sig: d.sigs[i], r, t })) : [];
     next.push(...added);
@@ -1535,12 +1535,25 @@ export class Editor extends Emitter {
   /** The design's variables: [{ id, name, expr, unit, kind }]. */
   get variables() { return this.doc.variables || (this.doc.variables = []); }
   solveVariables() { return V.solve(this.doc); }
-  _hasLinks() { let any = false; V.eachNode(this.doc.nodes, (n) => { if (n.links) any = true; }); return any; }
+  _hasLinks() { let any = false; V.eachNode(this.doc.nodes, (n) => { if (V.linksOf(n).length) any = true; }); return any; }
+
+  /** An option's definition ({ key, label, min, max, step }) for a shape, or null. */
+  paramDef(node, key) {
+    const k = node && node.type === 'shape' && KINDS[node.kind];
+    return (k && (k.params || []).find((d) => d.key === key && d.type === 'range')) || null;
+  }
+  get _linkOpts() { return { paramDef: (n, k) => this.paramDef(n, k) }; }
+
+  /** A link's name for people: 'Size X', 'Sides', 'Edge radius'. */
+  linkName(key, node) {
+    const def = key.startsWith('param.') ? this.paramDef(node, key.slice(6)) : null;
+    return V.linkLabel(key, def && def.label);
+  }
 
   /** Put every linked value into its shape again; tell the app about links that were dropped. */
   _relink() {
     if (!this._hasLinks()) { this.linkProblems = []; return { changed: [], problems: [], dropped: [] }; }
-    const r = V.applyLinks(this.doc);
+    const r = V.applyLinks(this.doc, V.solve(this.doc), this._linkOpts);
     this.linkProblems = r.problems;
     if (r.dropped.length) this.emit('links', { dropped: r.dropped.map((d) => ({ ...d, name: this._nodeName(d.id) })) });
     return r;
@@ -1549,7 +1562,7 @@ export class Editor extends Emitter {
   /** On every change: a linked value that was changed directly (dragged, typed, turned) is no longer linked. */
   _dropOverriddenLinks() {
     if (!this._hasLinks()) return;
-    const broken = V.dropOverridden(this.doc);
+    const broken = V.dropOverridden(this.doc, V.solve(this.doc), this._linkOpts);
     if (broken.length) this.emit('links', { broken: broken.map((b) => ({ ...b, name: this._nodeName(b.id) })) });
   }
 
@@ -1603,17 +1616,7 @@ export class Editor extends Emitter {
     const err = this._checkVariables(list, next.name);
     if (err) return err;
     // a value a link would get must still make sense (a size above zero)
-    if (renamed) {
-      V.eachNode(this.doc.nodes, (n) => {
-        if (!n.links) return;
-        let links = null;
-        for (const [k, l] of Object.entries(n.links)) {
-          const f = renameIn(l.f, old.name, next.name);
-          if (f !== l.f) { links = links || { ...n.links }; links[k] = { ...l, f }; }
-        }
-        if (links) n.links = links;
-      });
-    }
+    if (renamed) V.mapLinks(this.doc, (l) => { const f = renameIn(l.f, old.name, next.name); return f === l.f ? l : { ...l, f }; });
     this.doc.variables = list;
     const r = this._relink();
     this.sync();
@@ -1644,11 +1647,7 @@ export class Editor extends Emitter {
       const shown = v.kind === 'number' ? val.v : val.v / (UNIT_MM[v.unit] || 1);
       return { ...v, expr: String(+shown.toPrecision(10)) };
     });
-    V.eachNode(this.doc.nodes, (n) => {
-      if (!n.links) return;
-      const links = Object.fromEntries(Object.entries(n.links).filter(([, l]) => !V.usersOf({ nodes: [{ links: { k: l } }] }, old.name).length));
-      if (Object.keys(links).length) n.links = links; else delete n.links;
-    });
+    V.mapLinks(this.doc, (l) => (variablesIn(l.f).includes(old.name) ? null : l));
     this.doc.variables = list;
     this.commit(`Delete variable ${old.name}`);
     this.emit('variables');
@@ -1661,7 +1660,7 @@ export class Editor extends Emitter {
     if (name) {
       for (const top of this.doc.nodes) {
         let uses = false;
-        V.eachNode([top], (n) => { for (const l of Object.values(n.links || {})) if (V.usersOf({ nodes: [{ links: { k: l } }] }, name).length) uses = true; });
+        V.eachNode([top], (n) => { for (const { link } of V.linksOf(n)) if (variablesIn(link.f).includes(name)) uses = true; });
         if (uses) lit.add(top.id);
       }
     }
@@ -1678,41 +1677,90 @@ export class Editor extends Emitter {
   linkedValue(key, node) {
     const link = this.linkOf(key, node);
     if (!link) return null;
-    try { return V.linkValue(link, this.solveVariables().values); } catch { return null; }
+    try { return V.linkValue(link, this.solveVariables().values, key); } catch { return null; }
   }
 
   /**
-   * A Size or Pos field typed in (key 'size.x' ... 'pos.z'). A formula naming a variable links the
-   * field (one shape selected); a number or plain arithmetic just sets it, and ends any link.
+   * A field typed in: a Size or Pos box ('size.x' ... 'pos.z'), a shape option ('param.sides'...),
+   * or the all-edges radius ('round'). A formula naming a variable links the field (one shape
+   * selected); a number or plain arithmetic just sets it, and ends any link.
    * Returns '' or a message saying why it was not taken.
    */
-  setField(key, text, { uniform = false } = {}) {
+  async setField(key, text, { uniform = false } = {}) {
     text = normalizeExpr(text);
     if (!text) return '';
-    const axis = key.slice(-1), size = key.startsWith('size');
-    const nodes = this.movableNodes();
+    const isLen = key.startsWith('size') || key.startsWith('pos');
+    const kind = isLen ? 'length' : 'value';
+    const nodes = this.movableNodes().filter((n) => !key.startsWith('param.') || (n.type === 'shape' && key.slice(6) in (n.params || {})));
     if (!nodes.length) return '';
-    let solved;
-    if (usesVariables(text)) {
-      if (nodes.length !== 1) return 'Select one shape to link a size to a variable';
+    const linked = usesVariables(text);
+    if (linked && nodes.length !== 1) return 'Select one shape to link a value to a variable';
+    const values = linked ? this.solveVariables().values : new Map();
+    let v;
+    try {
+      v = evalFormula(text, values, kind, this.units);
+      if (key.startsWith('param.')) v = V.fitParam(this.paramDef(nodes[0], key.slice(6)), v);
+    } catch (e) { return e instanceof ExprError ? e.message : String(e.message || e); }
+    if (key.startsWith('size') && !(v > 0)) return 'A size must be more than 0';
+    if (key === 'round' && (v < 0 || v > 5)) return 'The radius for all edges is between 0 and 5 mm';
+    if (linked) {
       const node = nodes[0];
-      solved = this.solveVariables();
-      let v;
-      try { v = evalFormula(text, solved.values, 'length', this.units); } catch (e) { return e.message; }
-      if (size && !(v > 0)) return 'A size must be more than 0';
       node.links = { ...(node.links || {}), [key]: { f: text, unit: this.units } };
-      this._relink();
-      this.sync();
-      this.commit(`${V.linkLabel(key)} = ${text}`);
+      await this._busy(() => { this._relink(); this.sync(); });
+      this.commit(`${this.linkName(key, node)} = ${text}`);
       this.emit('selection');
       return '';
     }
-    let v;
-    try { v = evalFormula(text, new Map(), 'length', this.units); } catch (e) { return e.message; }
-    if (size && !(v > 0)) return 'A size must be more than 0';
     // a plain value ends the link (quietly: it was asked for)
     for (const n of nodes) if (n.links && n.links[key]) { const l = { ...n.links }; delete l[key]; if (Object.keys(l).length) n.links = l; else delete n.links; }
-    if (size) this.setSize(axis, v, uniform); else this.setPosition(axis, v);
+    const axis = key.slice(-1);
+    if (key.startsWith('size')) this.setSize(axis, v, uniform);
+    else if (key.startsWith('pos')) this.setPosition(axis, v);
+    else if (key === 'round') await this._busy(() => this.patchSelection({ round: v }));
+    else { this.setParam(key.slice(6), v, true, nodes.map((n) => n.id)); this.emit('selection'); }
+    return '';
+  }
+
+  /** The link the picked edges share (Edges tool), or null. */
+  pickedEdgeLink() {
+    const em = this.edgeMode;
+    const node = em && em.id && this.node(em.id);
+    if (!node || !em.picked.size || !node.edgeRounds) return null;
+    const idx = edgeRoundIndex(node);
+    const links = [...em.picked].map((i) => (idx[i] === undefined ? null : node.edgeRounds[idx[i]].link || null));
+    return links[0] && links.every((l) => l && l.f === links[0].f) ? links[0] : null;
+  }
+
+  /**
+   * The radius of the picked edges typed in (Edges tool). A formula naming a variable rounds them
+   * and links each one; a number sets them and ends their links. One undo step.
+   */
+  async setEdgeField(text, style = 'round') {
+    text = normalizeExpr(text);
+    const em = this.edgeMode;
+    const node = em && em.id && this.node(em.id);
+    if (!text || !node || !em.picked.size || node.locked) return '';
+    const linked = usesVariables(text);
+    let v;
+    try { v = evalFormula(text, linked ? this.solveVariables().values : new Map(), 'value', this.units); } catch (e) { return e.message; }
+    if (v < 0) return "A radius can't be below 0";
+    if (linked && !(v > 0)) return 'A linked edge needs a radius above 0';
+    const picked = [...em.picked];
+    // typed: the picked edges' old links end quietly
+    const idx0 = edgeRoundIndex(node);
+    const mine = new Set(picked.map((i) => idx0[i]).filter((k) => k !== undefined));
+    if (node.edgeRounds) node.edgeRounds = node.edgeRounds.map((e, k) => { if (!mine.has(k) || !e.link) return e; const { link, ...rest } = e; return rest; });
+    await this.transaction(linked ? `Edge radius = ${text}` : null, async () => {
+      const failed = await this.setEdgeStyle(node, picked, v > 0 ? style : 'sharp', v);
+      if (failed.added && failed.count) toast(failed.count >= failed.added ? 'Those edges could not be shaped (try a smaller size)' : `${failed.count} edge${failed.count > 1 ? 's' : ''} could not be shaped`, 'warn', 4000);
+      if (linked) {
+        const idx = edgeRoundIndex(node);
+        const ks = new Set(picked.map((i) => idx[i]).filter((k) => k !== undefined));
+        node.edgeRounds = node.edgeRounds.map((e, k) => (ks.has(k) ? { ...e, link: { f: text, unit: this.units } } : e));
+        this.commit();
+      }
+    });
+    this.emit('selection');
     return '';
   }
 

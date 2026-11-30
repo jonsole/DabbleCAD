@@ -4,7 +4,7 @@
 import { h, clear, button, icon, toast, confirmDialog } from './dom.js';
 import { makeDraggable } from './draggable.js';
 import { formatLength } from '../view/gizmo.js';
-import { linkLabel } from '../core/variables.js';
+import { kindName as kindNameOf } from '../core/shapes.js';
 
 const UNIT_NAMES = { mm: 'mm', in: 'in', brick: 'bricks', cm: 'cm' };
 
@@ -95,7 +95,10 @@ export class VariablesCard {
     const count = users.links.length + users.variables.length;
     const shown = error ? '!' : !val ? '' : v.kind === 'number' ? String(+val.v.toPrecision(8)) : `${formatLength(val.v, ed.units)} ${ed.units === 'brick' ? 'br' : ed.units}`;
     const value = h('span', { class: 'var-val' + (error ? ' bad' : ''), title: error || (v.kind === 'number' ? 'A plain number' : `In ${UNIT_NAMES[ed.units] || ed.units}, the design's unit`) }, shown);
-    const usedBy = [...users.links.map((u) => `${u.node.name || 'a shape'}: ${linkLabel(u.key)}`), ...users.variables.map((n) => `variable ${n}`)];
+    // "Box: Edge radius ×12" rather than twelve of them
+    const tally = new Map();
+    for (const u of users.links) { const k = `${u.node.name || kindNameOf(u.node)}: ${ed.linkName(u.key, u.node)}`; tally.set(k, (tally.get(k) || 0) + 1); }
+    const usedBy = [...[...tally].map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)), ...users.variables.map((n) => `variable ${n}`)];
     const del = button({ icon: 'trash', title: count ? `Delete ${v.name} (used by ${count}: their values are kept)` : `Delete ${v.name}`, cls: 'btn-ghost var-del', onClick: () => this._remove(v, usedBy) });
     const row = h('div', { class: 'var-row', title: usedBy.length ? `Used by ${usedBy.join(', ')}` : 'Not used yet' },
       name, h('span', { class: 'var-eq' }, '='), expr, unitSel, value, del);
