@@ -1,7 +1,7 @@
 // Laser workspace: 2D canvas editor, layers, machine control. Owns its own tools and shortcuts.
 import { addResizer } from '../ui/resizer.js';
 import { h, clear, button, icon, toast, popupMenu, promptDialog } from '../ui/dom.js';
-import { ContextStrip, stripLabel, stripSep, stripButton, stripMenu } from '../ui/contextStrip.js';
+import { ContextStrip, stripLabel, stripSep, stripButton, stripMenu, mainToolbars, replaceToolbars } from '../ui/contextStrip.js';
 import { platform } from '../platform.js';
 import { listFontNames, ensureFont } from '../core/fonts.js';
 import {
@@ -230,6 +230,8 @@ export class LaserWorkspace {
     this.coords = h('div', { class: 'laser-coords' });
     this.strip = new ContextStrip('Selection actions', 'laser');
     this.wrap = h('div', { class: 'laser-canvas-wrap' }, this.canvas, this.coords);
+    // every toolbar can be moved (ElectroCAD #109): the main toolbar's groups and the tool palette
+    this.toolbars = mainToolbars(this.toolbar, { id: 'laser', label: 'Laser', host: this.wrap, side: this.toolCol, tools: Object.values(this.toolBtns) });
     this.strip.mount(this.wrap);
 
     this.layerList = h('div', { class: 'laser-layer-list' });
@@ -281,6 +283,8 @@ export class LaserWorkspace {
     this._resize();
     if (!this._zoomed) { this.zoomToBed(); this._zoomed = true; }
     this.refresh();
+    // floating toolbars were placed while this had no size
+    requestAnimationFrame(() => replaceToolbars(this.wrap));
   }
 
   saveMachine() { this.app.patchSettings({ laser: { ...this.machine } }); this.refresh(); }

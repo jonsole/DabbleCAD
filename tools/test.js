@@ -27,7 +27,7 @@ if (!fs.existsSync(executable)) throw new Error('Build the app first; executable
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const shots = fs.mkdtempSync(path.join(os.tmpdir(), 'dabblecad-test-shots-'));
-const suites = ['smoke3.js', 'smoke-laser.js', 'smoke-depth.js', 'smoke6.js', 'smoke-save.js', 'smoke-drive.js', 'smoke-ai.js'];
+const suites = ['smoke3.js', 'smoke-laser.js', 'smoke-depth.js', 'smoke6.js', 'smoke-strips.js', 'smoke-save.js', 'smoke-drive.js', 'smoke-ai.js'];
 // The Drive suite talks to a fake Google on 127.0.0.1 instead of running offline.
 const fakeFile = path.join(shots, 'fake-google.txt');
 const fake = spawn(process.execPath, [path.join(__dirname, 'fakegoogle.js'), fakeFile], { stdio: 'ignore' });

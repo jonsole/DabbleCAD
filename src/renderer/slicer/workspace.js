@@ -3,7 +3,7 @@
 import './slicer.css';
 import * as THREE from 'three';
 import { h, clear, button, icon, toast, popupMenu } from '../ui/dom.js';
-import { ContextStrip, stripLabel, stripSep, stripButton, stripProps } from '../ui/contextStrip.js';
+import { ContextStrip, stripLabel, stripSep, stripButton, stripProps, mainToolbars, replaceToolbars } from '../ui/contextStrip.js';
 import { ViewCube } from '../view/viewcube.js';
 import { addResizer } from '../ui/resizer.js';
 import { makeDraggable } from '../ui/draggable.js';
@@ -90,7 +90,7 @@ export class SlicerWorkspace {
     this._syncStop();
     if (!on) return;
     if (!this.ready) this.ready = this._init().catch((err) => { console.error(err); this._showGate(err); return false; });
-    this.ready.then(() => { this._syncStop(); if (this.scene) { this.scene.resize(); this.scene.requestRender(); } });
+    this.ready.then(() => { this._syncStop(); if (this.scene) { this.scene.resize(); this.scene.requestRender(); } requestAnimationFrame(() => replaceToolbars(this.viewEl)); });
   }
 
   /** Folder URL of the CuraEngine package (a separate AGPL-3.0 download, see config.js). */
@@ -208,6 +208,8 @@ export class SlicerWorkspace {
         button({ icon: 'minus', title: 'Zoom out', onClick: () => this.scene.zoomBy(1 / 0.75) }),
         this.projBtn)),
       this.inspectorEl, this.previewPanel, this.banner);
+    // every toolbar can be moved (ElectroCAD #109): the main toolbar is cut into toolbars at its separators
+    this.toolbars = mainToolbars(this.toolbar, { id: 'slicer', label: 'Slicer', host: this.viewEl });
     this.strip.mount(this.viewEl);
     this.gizmo = new ModelGizmo(this.scene, {
       getModel: () => this.selectedModel,

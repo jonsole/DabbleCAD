@@ -191,6 +191,11 @@ storage instead and are separate from the desktop library.
   split, pattern, drop, Properties) floats in a small strip at the top of the view, as in
   ElectroCAD; the toolbar keeps only what always applies. Drag the strip's grip to move it;
   double-click the grip to put it back. The Laser and Slicer workspaces work the same way.
+- **Movable toolbars** (as in ElectroCAD): every toolbar has a grip (three bars at its end). Drag a
+  group of the main toolbar, the Laser tool palette or the context strip by its grip: drop it on an
+  edge of the view to dock it there (it stands up at the left and right edges), into the main
+  toolbar or the Laser tool column, or anywhere to leave it floating. Each toolbar remembers where it
+  was left; double-click its grip to send it home.
 - Workplanes on faces, a ruler, notes, patterns, duplicate-and-repeat, and Cruise.
 - Freehand Scribble shapes with extrusion.
 - **Sketch:** draw rectangles, circles, and polygons with typed sizes and cut-outs,
