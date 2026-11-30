@@ -7,9 +7,6 @@ import { listFontNames, ensureFont } from '../core/fonts.js';
 import { formatLength, parseLength } from '../view/gizmo.js';
 import { dimsOf, replacedParams } from '../core/dimensions.js';
 
-/** Windows shorter than this (px) start with the Dimensions section closed. */
-export const SHORT_WINDOW = 800;
-
 export class Inspector {
   constructor(editor, host, app) {
     this.editor = editor;
@@ -67,9 +64,9 @@ export class Inspector {
     // its real dimensions in mm (a cylinder's diameter, radius, circumference...): each takes a
     // number or a formula, and a formula with a variable links it
     if (nodes.length === 1 && first.type === 'shape' && dimsOf(first.kind).length) {
-      // open unless the window is short (it would push the Shape settings out of sight); once
-      // opened or closed it stays that way
-      if (this.open.dims === undefined) this.open.dims = window.innerHeight >= SHORT_WINDOW;
+      // open at first in every window: the wall, bevel and diameter are only here (the panel
+      // scrolls when it doesn't fit); once opened or closed it stays that way
+      if (this.open.dims === undefined) this.open.dims = true;
       const typed = (key) => async (v) => { const msg = await ed.setField(key, v); if (msg) this.app.toast(msg, 'warn', 5000); };
       const rows = dimsOf(first.kind).map((d) => {
         const input = this._numField('dim-box', () => { const v = ed.dimensionsOf()[d.key]; return v == null ? '—' : formatLength(v, ed.units); }, typed('dim.' + d.key), 'dim.' + d.key);
