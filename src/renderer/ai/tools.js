@@ -10,7 +10,7 @@
 // its footprint (x, y) and its bottom (z).
 
 import * as THREE from 'three';
-import { linksOf } from '../core/variables.js';
+import { linksOf, dimsNow } from '../core/variables.js';
 import { CATALOG, CATEGORIES, KINDS, kindName, nodeFromCatalog } from '../core/shapes.js';
 import { getGeometry } from '../core/geometry.js';
 import { checkSchema } from './schema.js';
@@ -72,6 +72,9 @@ function nodeInfo(ed, n, { detail = false } = {}) {
   if (detail) {
     if (b) info.size = b.size;
     if (n.type === 'shape') info.params = { ...n.params };
+    // real dimensions (design units): a cylinder's diameter, radius, circumference... null: an oval
+    const dims = n.type === 'shape' ? dimsNow(n) : {};
+    if (Object.keys(dims).length) info.dimensions = Object.fromEntries(Object.entries(dims).map(([k, v]) => [k, v == null ? null : out(ed, v)]));
     if (n.type === 'group') info.children = n.children.map((c) => ({ id: c.id, name: c.name || kindName(c), kind: c.type === 'group' ? 'group' : c.kind, hole: !!c.hole }));
     info.matrix = n.matrix.map((v) => Math.round(v * 1e5) / 1e5);
   }

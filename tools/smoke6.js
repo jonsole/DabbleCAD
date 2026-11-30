@@ -257,6 +257,59 @@ await shot('s-final');
   check('density-back', !document.documentElement.dataset.density && app.settings.density === 'comfortable' && Math.abs(tb() - h0) < 0.5);
   document.querySelector('.modal-head .btn').click(); await wait(60);
 }
+// real dimensions of the basic shapes, in mm (Dimensions section): typed, linked, refused
+{
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(150); };
+  const dimBox = (label) => { const row = [...app.inspectorEl.querySelectorAll('.param')].find((p) => p.querySelector('label') && p.querySelector('label').textContent === label); return row && row.querySelector('.dim-box'); };
+  const own = (n) => { const b = ed.bounds([ed.node(n.id)], true); return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => +v.toFixed(3)); };
+  const cyl = add('cylinder', 0, 0);
+  ed.select([cyl.id]); await wait(100);
+  check('dims-section', !!dimBox('Diameter') && !!dimBox('Radius') && !!dimBox('Circumference') && !!dimBox('Height') && dimBox('Diameter').value === '20' && dimBox('Circumference').value === '62.83', dimBox('Circumference') && dimBox('Circumference').value);
+  await typeIn(dimBox('Diameter'), '30');
+  check('dims-diameter', JSON.stringify(own(cyl)) === '[30,30,20]' && dimBox('Radius').value === '15', own(cyl));
+  await typeIn(dimBox('Circumference'), '100');
+  check('dims-circumference', Math.abs(own(cyl)[0] - 100 / Math.PI) < 1e-3, own(cyl));
+  // linked to a variable
+  ed.addVariable({ name: 'r', expr: '12' });
+  await typeIn(dimBox('Radius'), 'r');
+  check('dims-linked', JSON.stringify(own(cyl)) === '[24,24,20]' && dimBox('Radius').classList.contains('linked') && ed.node(cyl.id).links['dim.radius'].f === 'r', [own(cyl), ed.node(cyl.id).links]);
+  ed.updateVariable(ed.variables.find((v) => v.name === 'r').id, { expr: '8' });
+  check('dims-follows', JSON.stringify(own(cyl)) === '[16,16,20]', own(cyl));
+  // stretched into an oval: no single diameter, and the link ends
+  ed.select([cyl.id]); ed.setSize('x', 40); await wait(100);
+  check('dims-oval', dimBox('Diameter').value === '—' && !(ed.node(cyl.id).links || {})['dim.radius'] && [...document.querySelectorAll('.toast')].some((t) => /Radius is no longer linked/.test(t.textContent)), dimBox('Diameter').value);
+  // a tube: the wall in mm, kept when the outside changes; template settings not shown twice
+  const tube = add('tube', 60, 0);
+  ed.select([tube.id]); await wait(100);
+  // it starts 20 across with a 2.5 mm wall; a new outside keeps the wall 2.5 mm thick
+  await typeIn(dimBox('Outer diameter'), '40');
+  check('dims-tube-wall-kept', dimBox('Wall thickness').value === '2.5' && dimBox('Inner diameter').value === '35', [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  await typeIn(dimBox('Wall thickness'), '5');
+  check('dims-tube-wall-mm', dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '30' && Math.abs(own(tube)[0] - 40) < 1e-6, [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  await typeIn(dimBox('Outer diameter'), '60');
+  check('dims-tube-outer', dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '50', [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  const labels = [...app.inspectorEl.querySelectorAll('.param label')].map((l) => l.textContent);
+  check('dims-no-template-settings', !labels.includes('Wall Thickness') && labels.includes('Sides'), labels);
+  const before = dimBox('Wall thickness').value;
+  await typeIn(dimBox('Wall thickness'), '40');
+  check('dims-refused', dimBox('Wall thickness').value === before && [...document.querySelectorAll('.toast')].some((t) => /Wall thickness can't be above/.test(t.textContent)), [before, dimBox('Wall thickness').value, [...document.querySelectorAll('.toast')].map((t) => t.textContent)]);
+  // a cone: base and top on their own
+  const cone = add('cone', -60, 0);
+  ed.select([cone.id]); await wait(100);
+  await typeIn(dimBox('Top diameter'), '10');
+  check('dims-cone', dimBox('Top diameter').value === '10' && dimBox('Base diameter').value === '20', [dimBox('Top diameter').value, dimBox('Base diameter').value]);
+  // saved and opened again, a dimension link comes back
+  ed.select([tube.id]); await wait(60);
+  ed.addVariable({ name: 'od', expr: '44' });
+  await typeIn(dimBox('Outer diameter'), 'od');
+  const back = lib.doc.deserializeDoc(lib.doc.serializeDoc(ed.doc));
+  ed.load(back); await wait(80);
+  const t2 = ed.doc.nodes.find((n) => n.id === tube.id);
+  check('dims-saved', t2.links && t2.links['dim.outer'].f === 'od' && Math.abs(own(t2)[0] - 44) < 1e-6, t2.links);
+  await shot('w-dimensions');
+  ed.load(lib.doc.newDoc());
+}
 // accessibility basics and the getting-started guide
 {
   const unnamed = [...document.querySelectorAll('button.btn')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));

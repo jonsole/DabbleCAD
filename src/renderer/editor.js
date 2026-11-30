@@ -6,6 +6,7 @@ import { getGeometry, expandBox, getEdges, measure, nodeEdgeData, edgeRoundIndex
 import { toast } from './ui/dom.js';
 import { PartTool } from './parttool.js';
 import * as V from './core/variables.js';
+import { dimLabel, setDim } from './core/dimensions.js';
 import { parse as parseExpr, evalFormula, usesVariables, renameIn, badName, normalize as normalizeExpr, UNIT_MM, ExprError, variablesIn } from './core/expr.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -1546,8 +1547,14 @@ export class Editor extends Emitter {
 
   /** A link's name for people: 'Size X', 'Sides', 'Edge radius'. */
   linkName(key, node) {
+    if (key.startsWith('dim.')) return V.linkLabel(key, node && node.type === 'shape' ? dimLabel(node.kind, key.slice(4)) : null);
     const def = key.startsWith('param.') ? this.paramDef(node, key.slice(6)) : null;
     return V.linkLabel(key, def && def.label);
+  }
+
+  /** The selected shape's real dimensions in mm ({ diameter: 20, ... }), or {} when not one shape. */
+  dimensionsOf(node = this.selectedNodes().length === 1 ? this.selectedNodes()[0] : null) {
+    return node ? V.dimsNow(node) : {};
   }
 
   /** Put every linked value into its shape again; tell the app about links that were dropped. */
@@ -1690,10 +1697,12 @@ export class Editor extends Emitter {
   async setField(key, text, { uniform = false, unit = this.units } = {}) {
     text = normalizeExpr(text);
     if (!text) return '';
-    const isLen = key.startsWith('size') || key.startsWith('pos');
+    const isDim = key.startsWith('dim.');
+    const isLen = key.startsWith('size') || key.startsWith('pos') || isDim;
     const kind = isLen ? 'length' : 'value';
-    const nodes = this.movableNodes().filter((n) => !key.startsWith('param.') || (n.type === 'shape' && key.slice(6) in (n.params || {})));
-    if (!nodes.length) return '';
+    const nodes = this.movableNodes().filter((n) => (key.startsWith('param.') ? n.type === 'shape' && key.slice(6) in (n.params || {})
+      : isDim ? n.type === 'shape' && !!dimLabel(n.kind, key.slice(4)) : true));
+    if (!nodes.length) return isDim ? `${this.linkName(key, this.movableNodes()[0])} isn't a dimension of that shape` : '';
     const linked = usesVariables(text);
     if (linked && nodes.length !== 1) return 'Select one shape to link a value to a variable';
     const values = linked ? this.solveVariables().values : new Map();
@@ -1704,6 +1713,11 @@ export class Editor extends Emitter {
     } catch (e) { return e instanceof ExprError ? e.message : String(e.message || e); }
     if (key.startsWith('size') && !(v > 0)) return 'A size must be more than 0';
     if (key === 'round' && (v < 0 || v > 5)) return 'The radius for all edges is between 0 and 5 mm';
+    // a dimension that can't be (a wall thicker than the tube...) is refused before anything changes
+    if (isDim) {
+      const I = new THREE.Matrix4();
+      for (const n of nodes) { try { setDim(n.kind, n.params || {}, V.worldScales(n, I), key.slice(4), v); } catch (e) { return e.message; } }
+    }
     if (linked) {
       const node = nodes[0];
       node.links = { ...(node.links || {}), [key]: { f: text, unit } };
@@ -1715,7 +1729,12 @@ export class Editor extends Emitter {
     // a plain value ends the link (quietly: it was asked for)
     for (const n of nodes) if (n.links && n.links[key]) { const l = { ...n.links }; delete l[key]; if (Object.keys(l).length) n.links = l; else delete n.links; }
     const axis = key.slice(-1);
-    if (key.startsWith('size')) this.setSize(axis, v, uniform);
+    if (isDim) {
+      const I = new THREE.Matrix4();
+      await this._busy(() => { for (const n of nodes) V.applyDim(n, I, key.slice(4), v); this.sync(); });
+      this.commit(`${this.linkName(key, nodes[0])} = ${text}`);
+      this.emit('selection');
+    } else if (key.startsWith('size')) this.setSize(axis, v, uniform);
     else if (key.startsWith('pos')) this.setPosition(axis, v);
     else if (key === 'round') await this._busy(() => this.patchSelection({ round: v }));
     else { this.setParam(key.slice(6), v, true, nodes.map((n) => n.id)); this.emit('selection'); }

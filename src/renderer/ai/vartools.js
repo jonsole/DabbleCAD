@@ -4,6 +4,7 @@
 // field, so changing the variable later changes every linked shape.
 import { ToolError, helpers } from './tools.js';
 import { kindName } from '../core/shapes.js';
+import { dimLabel } from '../core/dimensions.js';
 
 const { nodesFor, focus, out, str, obj, nodeInfo, linksView } = helpers;
 
@@ -20,11 +21,11 @@ function variableView(ed, v, solved) {
   return o;
 }
 
-const FIELD = 'What to link: size.x, size.y, size.z (the shape\'s own size), pos.x, pos.y, pos.z (the low corner of its box on the workplane), param.<key> (a shape setting such as param.sides; see list_shape_catalog), or round (the radius for all edges).';
+const FIELD = 'What to link: size.x, size.y, size.z (the shape\'s own size), pos.x, pos.y, pos.z (the low corner of its box on the workplane), param.<key> (a shape setting such as param.sides; see list_shape_catalog), dim.<name> (a shape\'s real dimension in mm, e.g. dim.diameter, dim.radius, dim.circumference, dim.height, dim.wall; see its dimensions), or round (the radius for all edges).';
 const FORMULA = 'A formula in design units, e.g. "w * 2", "wall + 1", "n", "2 in + 5 mm". A plain number just sets the value and ends any link.';
 
 function checkField(field) {
-  if (/^(size|pos)\.[xyz]$/.test(field) || field === 'round' || /^param\.[A-Za-z0-9_]+$/.test(field)) return;
+  if (/^(size|pos)\.[xyz]$/.test(field) || field === 'round' || /^param\.[A-Za-z0-9_]+$/.test(field) || /^dim\.[a-z_]+$/.test(field)) return;
   throw new ToolError(`"${field}" isn't a field that can be linked. ${FIELD}`);
 }
 
@@ -99,6 +100,7 @@ export const VARIABLE_TOOLS = [
         if (!ed.paramDef(n, i.field.slice(6))) throw new ToolError(`A ${kindName(n)} has no number setting "${i.field.slice(6)}". Use get_node to see its settings.`);
       }
       if (i.field === 'round' && n.type !== 'shape' && n.type !== 'group') throw new ToolError('That has no edges to round.');
+      if (i.field.startsWith('dim.') && (n.type !== 'shape' || !dimLabel(n.kind, i.field.slice(4)))) throw new ToolError(`A ${kindName(n)} has no dimension "${i.field.slice(4)}". Use get_node to see its dimensions.`);
       focus(ed, [n]);
       const msg = await ed.setField(i.field, i.formula);
       if (msg) throw new ToolError(msg);

@@ -13,9 +13,10 @@
 import * as THREE from 'three';
 import { getGeometry, expandBox } from './geometry.js';
 import { solveVariables, evalFormula, variablesIn, ExprError } from './expr.js';
+import { getDims, setDim, DimError } from './dimensions.js';
 
 export const LINK_KEYS = ['size.x', 'size.y', 'size.z', 'pos.x', 'pos.y', 'pos.z'];
-const isLinkKey = (k) => LINK_KEYS.includes(k) || k === 'round' || /^param\.[A-Za-z0-9_]+$/.test(k);
+const isLinkKey = (k) => LINK_KEYS.includes(k) || k === 'round' || /^param\.[A-Za-z0-9_]+$/.test(k) || /^dim\.[a-z_]+$/.test(k);
 const AXES = { x: 0, y: 1, z: 2 };
 const TOL = 1e-4;  // mm: closer than this, a value still matches its formula
 
@@ -24,6 +25,7 @@ export function linkLabel(key, paramLabel = null) {
   if (key.startsWith('size') || key.startsWith('pos')) return `${key.startsWith('size') ? 'Size' : 'Pos'} ${key.slice(-1).toUpperCase()}`;
   if (key === 'round') return 'Edge radius (all edges)';
   if (key.startsWith('edge')) return 'Edge radius';
+  if (key.startsWith('dim.')) return paramLabel || key.slice(4).replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
   const k = key.slice(6);
   return paramLabel || k.charAt(0).toUpperCase() + k.slice(1);
 }
@@ -114,6 +116,38 @@ function setOwnSize(node, parent, i, size) {
   return true;
 }
 
+/** mm per template unit along the node's own X / Y / Z (the lengths of its world matrix's columns). */
+export function worldScales(node, parent) {
+  const w = parent.clone().multiply(new THREE.Matrix4().fromArray(node.matrix)).elements;
+  return [0, 1, 2].map((i) => Math.hypot(w[i * 4], w[i * 4 + 1], w[i * 4 + 2]));
+}
+
+/** A shape's real dimensions in mm (see dimensions.js): { diameter: 20, ... }. */
+export function dimsNow(node, parent = new THREE.Matrix4()) {
+  return node.type === 'shape' ? getDims(node.kind, node.params || {}, worldScales(node, parent)) : {};
+}
+
+/**
+ * Set one of a shape's real dimensions to `mm`: its scales (about the low corner of its box, like
+ * a typed size) and its template settings change as dimensions.js says. Throws DimError.
+ */
+export function applyDim(node, parent, key, mm) {
+  if (node.type !== 'shape') throw new DimError('Groups have no dimensions: set the shapes inside, or a size');
+  const c = worldScales(node, parent);
+  const r = setDim(node.kind, node.params || {}, c, key, mm);
+  const b = localBox(node);
+  let did = false;
+  const f = r.c.map((x, i) => (c[i] > 1e-12 ? x / c[i] : 1));
+  if (b && f.some((x) => Math.abs(x - 1) > 1e-12)) {
+    const pivot = new THREE.Matrix4().makeTranslation(b.min.x, b.min.y, b.min.z);
+    new THREE.Matrix4().fromArray(node.matrix).multiply(pivot).multiply(new THREE.Matrix4().makeScale(f[0], f[1], f[2])).multiply(pivot.clone().invert()).toArray(node.matrix);
+    did = true;
+  }
+  const changes = Object.entries(r.params).filter(([k, v]) => Math.abs((node.params[k] ?? NaN) - v) > 1e-12 || node.params[k] === undefined);
+  if (changes.length) { node.params = { ...node.params, ...Object.fromEntries(changes) }; did = true; }
+  return did;
+}
+
 /** Move the node so the low corner of its box on world axis `i` is at `value` mm. */
 function setWorldMin(node, parent, i, value) {
   const cur = worldMin(node, parent);
@@ -133,7 +167,7 @@ export function solve(doc) {
 }
 
 /** What a link key holds: a length (sizes, positions) or a shape's own number (options, radii). */
-const kindOf = (key) => (key.startsWith('size') || key.startsWith('pos') ? 'length' : 'value');
+const kindOf = (key) => (key.startsWith('size') || key.startsWith('pos') || key.startsWith('dim.') ? 'length' : 'value');
 
 /** The value a link should have, or throws ExprError. */
 export function linkValue(link, values, key = 'size.x') {
@@ -162,6 +196,7 @@ function current(node, parent, key) {
   if (key === 'round') return node.round || 0;
   if (key.startsWith('param.')) { const v = node.params && node.params[key.slice(6)]; return typeof v === 'number' ? v : null; }
   if (key.startsWith('edge.')) { const e = (node.edgeRounds || [])[+key.slice(5)]; return e ? e.r : null; }
+  if (key.startsWith('dim.')) { const d = dimsNow(node, parent)[key.slice(4)]; return d ?? null; }
   return null;
 }
 
@@ -201,7 +236,9 @@ export function applyLinks(doc, solved = solve(doc), { paramDef = () => null } =
         else if (pass === 2) did = setWorldMin(n, parent, AXES[key.slice(-1)], v);
         else if (Math.abs((current(n, parent, key) ?? NaN) - v) > 1e-12 || current(n, parent, key) == null) {
           // values are replaced, never changed in place (copies share them)
-          if (key === 'round') n.round = v;
+          if (key.startsWith('dim.')) {
+            try { applyDim(n, parent, key.slice(4), v); } catch (e) { problems.push({ id: n.id, key, message: e.message }); continue; }
+          } else if (key === 'round') n.round = v;
           else if (key.startsWith('param.')) n.params = { ...n.params, [key.slice(6)]: v };
           else { const i = +key.slice(5); n.edgeRounds = n.edgeRounds.map((e, k) => (k === i ? { ...e, r: v } : e)); }
           did = true;
@@ -228,7 +265,8 @@ export function dropOverridden(doc, solved = solve(doc), { paramDef = () => null
       if (key.startsWith('param.')) want = fitParam(paramDef(node, key.slice(6)), want);
     } catch { return link; }          // a failing link is kept as it is
     const have = current(node, parents.get(node), key);
-    if (have == null) return link;
+    // a dimension with no single value (an oval's diameter) was stretched away from its formula
+    if (have == null) { if (!key.startsWith('dim.')) return link; out.push({ id: node.id, name: node.name, key, f: link.f }); return null; }
     if (Math.abs(have - want) <= TOL * Math.max(1, Math.abs(want))) return link;
     out.push({ id: node.id, name: node.name, key, f: link.f });
     return null;

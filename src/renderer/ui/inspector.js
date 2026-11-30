@@ -5,6 +5,7 @@ import { KINDS, kindName } from '../core/shapes.js';
 import { PALETTE } from '../core/doc.js';
 import { listFontNames, ensureFont } from '../core/fonts.js';
 import { formatLength, parseLength } from '../view/gizmo.js';
+import { dimsOf, replacedParams } from '../core/dimensions.js';
 
 export class Inspector {
   constructor(editor, host, app) {
@@ -60,8 +61,24 @@ export class Inspector {
 
     // shape parameters (single shape, or several shapes of the same kind)
     const sameKind = nodes.every((n) => n.type === 'shape' && n.kind === first.kind);
+    // its real dimensions in mm (a cylinder's diameter, radius, circumference...): each takes a
+    // number or a formula, and a formula with a variable links it
+    if (nodes.length === 1 && first.type === 'shape' && dimsOf(first.kind).length) {
+      if (this.open.dims === undefined) this.open.dims = true;
+      const typed = (key) => async (v) => { const msg = await ed.setField(key, v); if (msg) this.app.toast(msg, 'warn', 5000); };
+      const rows = dimsOf(first.kind).map((d) => {
+        const input = this._numField('dim-box', () => { const v = ed.dimensionsOf()[d.key]; return v == null ? '—' : formatLength(v, ed.units); }, typed('dim.' + d.key), 'dim.' + d.key);
+        input.setAttribute('aria-label', d.label);
+        return h('div', { class: 'param dim-row' }, h('label', {}, d.label), input);
+      });
+      const unit = ed.units === 'in' ? 'in' : ed.units === 'brick' ? 'bricks' : 'mm';
+      rows.push(h('div', { class: 'insp-note' }, `In ${unit}. Type a value or a formula (e.g. r * 2); "—" means the shape is stretched into an oval.`));
+      this.host.append(this._section('dims', 'Dimensions', rows));
+    }
     if (sameKind && KINDS[first.kind]) {
-      const defs = KINDS[first.kind].params;
+      // settings that are sizes are shown as dimensions above, in mm, not here in template units
+      const hide = new Set(replacedParams(first.kind));
+      const defs = KINDS[first.kind].params.filter((d) => !hide.has(d.key));
       const rows = defs.map((def) => this._param(def, first));
       if (first.kind === 'extrusion' && first.params.sketch && nodes.length === 1) {
         rows.push(button({ label: 'Edit sketch', icon: 'pencil', cls: 'btn-outline', onClick: () => this.app.openSketch(first) }));
@@ -352,10 +369,11 @@ export class Inspector {
   _numField(cls, get, set, key = null) {
     const input = h('input', { class: 'input ' + cls, type: 'text' });
     input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.dataset.cancel = '1'; input.blur(); } });
-    input.addEventListener('change', () => {
+    input.addEventListener('change', async () => {
       if (input.dataset.cancel) { delete input.dataset.cancel; return this.updateNumbers(); }
-      set(input.value);
-      this.updateNumbers();
+      await set(input.value);
+      // show what the shape has now, even in this box: a refused value goes straight back
+      this.updateNumbers(input);
     });
     input.addEventListener('focus', () => {
       delete input.dataset.cancel;
@@ -395,7 +413,8 @@ export class Inspector {
     ]);
   }
 
-  updateNumbers() {
+  /** Show the current values in the number boxes (not in the one being typed in, unless it is `force`). */
+  updateNumbers(force = null) {
     if (!this.numberFields.length) return;
     const nodes = this.editor.selectedNodes();
     if (!nodes.length) return;
@@ -405,8 +424,8 @@ export class Inspector {
     for (const f of this.numberFields) {
       const link = f.key ? ed.linkOf(f.key) : null;
       f.input.classList.toggle('linked', !!link);
-      f.input.title = link ? `${f.key.startsWith('size') ? "The shape's own size" : 'Position'} = ${link.f} (linked; type a number to unlink)` : '';
-      if (document.activeElement === f.input) continue;
+      f.input.title = link ? `${f.key.startsWith('size') ? "The shape's own size" : f.key.startsWith('pos') ? 'Position' : ed.linkName(f.key, nodes[0])} = ${link.f} (linked; type a number to unlink)` : '';
+      if (document.activeElement === f.input && f.input !== force) continue;
       // a linked size is the shape's own size (the same however it is turned)
       const v = link ? ed.linkedValue(f.key) : null;
       f.input.value = v != null ? formatLength(v, ed.units) : f.get(b);

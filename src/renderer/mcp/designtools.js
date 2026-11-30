@@ -9,6 +9,7 @@ import { getGeometry, nodeEdgeData, edgeRoundIndex, nodeShapeEdits, stats as geo
 import { exportModel } from '../core/io.js';
 import { platform } from '../platform.js';
 import { linksOut, variablesOut } from './vartools.js';
+import { dimsNow } from '../core/variables.js';
 
 const DEG = Math.PI / 180;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -61,6 +62,9 @@ function describe(ed, n, { full = false } = {}) {
     rotation: rotationOf(n),
   };
   if (n.type === 'shape') out.params = paramsOut(n);
+  // real dimensions in mm (a cylinder's diameter, radius, circumference...; null: stretched into an oval)
+  const dims = n.type === 'shape' ? dimsNow(n) : {};
+  if (Object.keys(dims).length) out.dimensions = Object.fromEntries(Object.entries(dims).map(([k, v]) => [k, v == null ? null : r2(v)]));
   if (n.edgeRounds && n.edgeRounds.length) out.edges = { rounded: n.edgeRounds.filter((e) => e.t !== 'chamfer').length, chamfered: n.edgeRounds.filter((e) => e.t === 'chamfer').length };
   if (n.round > 0) out.edges = { ...(out.edges || {}), all_edges_radius: n.round };
   if (n.shapeEdits && n.shapeEdits.length) out.moves = n.shapeEdits.length;

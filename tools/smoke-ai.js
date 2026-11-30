@@ -260,6 +260,15 @@ ok('no printer or laser control tools', out.deviceTools.length === 0);
   check('mcp-vars: delete keeps values', !del.isError && !ed.node(id).links && Math.abs((ed.bounds([ed.node(id)], true).max.x - ed.bounds([ed.node(id)], true).min.x) - 60) < 1e-6, text(del));
   ed.undo();
   check('mcp-vars: one undo step', ed.variables.some((v) => v.name === 'width') && ed.node(id).links['size.x'].f === 'width + 10');
+  // a shape's real dimensions: reported and linkable (mm)
+  const cy = data(await mcp('add_shape', { kind: 'cylinder', size: [20, 20, 20], position: [80, 0, 0] }));
+  const cyId = (cy.objects ? cy.objects[0] : cy).id;
+  check('mcp-dims: reported', cy.dimensions && cy.dimensions.diameter === 20 && cy.dimensions.radius === 10, cy.dimensions);
+  const dl = await mcp('link_value', { id: cyId, field: 'dim.radius', formula: '25' });
+  const db = ed.bounds([ed.node(cyId)], true);
+  check('mcp-dims: set in mm', !dl.isError && Math.abs((db.max.x - db.min.x) - 50) < 1e-6, text(dl));
+  const dn = await mcp('link_value', { id: cyId, field: 'dim.wall', formula: '2' });
+  check('mcp-dims: not a dimension', dn.isError && /no dimension/.test(text(dn)), text(dn));
   const listed = (await app.mcp.tools.handle('tools/list', {})).tools.map((t) => t.name);
   check('mcp-vars: listed', ['list_variables', 'set_variable', 'delete_variable', 'link_value', 'unlink_value'].every((x) => listed.includes(x)), listed.length);
   ed.load(lib.doc.newDoc());
