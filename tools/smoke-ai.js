@@ -177,6 +177,45 @@ ok('no printer or laser control tools', out.deviceTools.length === 0);
   check('tools: import an attachment', im.ok && im.result.imported.length === 1);
 }
 
+// ---- variables: create, link, change, rename, delete (each one undo step), and the summary
+{
+  const { scopeFor } = window.dabbleAi;
+  const sc = scopeFor(app, app.ai.session);
+  const run = (n, i) => window.dabbleAi.runTool(sc.ctx, n, i, sc.tools);
+  app.setViewMode('design');
+  const ed = app.editor;
+  await run('add_shape', { catalogId: 'cylinder', name: 'Post', size: { x: 20, y: 20, z: 20 } });
+  const id = ed.selectedNodes()[0].id;
+  const w = await run('set_variable', { name: 'w', formula: '30' });
+  check('vars: create', w.ok && w.result.value === 30 && ed.history.undoLabel === 'AI: w = 30', w);
+  const n = await run('set_variable', { name: 'n', formula: '6', kind: 'number' });
+  check('vars: a number', n.ok && n.result.kind === 'number' && n.result.value === 6, n);
+  const l1 = await run('link_field', { id, field: 'size.x', formula: 'w * 2' });
+  const l2 = await run('link_field', { id, field: 'param.sides', formula: 'n * 2' });
+  check('vars: link a size and an option', l1.ok && l2.ok && l2.result.links['size.x'] === 'w * 2' && l2.result.links['param.sides'] === 'n * 2' && ed.node(id).params.sides === 12, [l1, l2]);
+  const ch = await run('set_variable', { name: 'w', formula: '25' });
+  const b = ed.bounds([ed.node(id)]);
+  check('vars: change follows', ch.ok && Math.abs((b.max.x - b.min.x) - 50) < 1e-6 && ch.result.used_by.some((u) => u.id === id && u.field === 'size.x'), ch);
+  check('vars: refused loop', !(await run('set_variable', { name: 'w', formula: 'w + 1' })).ok);
+  check('vars: refused field', !(await run('link_field', { id, field: 'colour', formula: 'w' })).ok);
+  check('vars: refused option', !(await run('link_field', { id, field: 'param.nope', formula: 'n' })).ok);
+  check('vars: out of range', !(await run('link_field', { id, field: 'param.sides', formula: 'n * 100' })).ok);
+  const rn = await run('set_variable', { name: 'w', new_name: 'width' });
+  check('vars: rename rewrites links', rn.ok && ed.node(id).links['size.x'].f === 'width * 2', rn);
+  const sum = sc.summary();
+  check('vars: in the summary', Array.isArray(sum.variables) && sum.variables.some((x) => x.startsWith('width = 25')) && sum.nodes.find((x) => x.id === id).links['param.sides'] === 'n * 2', sum.variables);
+  const lv = await run('list_variables', {});
+  check('vars: list', lv.ok && lv.result.variables.length === 2, lv);
+  const ul = await run('unlink_field', { id, field: 'param.sides' });
+  check('vars: unlink keeps the value', ul.ok && !ed.node(id).links['param.sides'] && ed.node(id).params.sides === 12, ul);
+  const steps = ed.history.index;
+  const del = await run('delete_variable', { name: 'width' });
+  const b2 = ed.bounds([ed.node(id)]);
+  check('vars: delete keeps values', del.ok && del.result.unlinked === 1 && !ed.node(id).links && Math.abs((b2.max.x - b2.min.x) - 50) < 1e-6 && ed.history.index === steps + 1, del);
+  ed.undo();
+  check('vars: undo brings it back', ed.variables.some((v) => v.name === 'width') && ed.node(id).links['size.x'].f === 'width * 2');
+}
+
 // ---- web tools: a paused search is sent back, chips and sources are shown
 {
   const s = app.ai.session;

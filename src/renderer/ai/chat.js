@@ -11,9 +11,10 @@
 import { TOOLS, runTool, designSummary, toolByName } from './tools.js';
 import { LASER_TOOLS, laserSummary, laserContext } from './lasertools.js';
 import { MORE_TOOLS } from './moretools.js';
+import { VARIABLE_TOOLS } from './vartools.js';
 import { FETCH_PAGE, pageFetchAvailable } from './webtool.js';
 
-export const DESIGN_TOOLS = [...TOOLS, ...MORE_TOOLS];
+export const DESIGN_TOOLS = [...TOOLS, ...MORE_TOOLS, ...VARIABLE_TOOLS];
 import { AiError } from './providers.js';
 
 export const SYSTEM_PROMPT = `You are the design assistant inside DabbleCAD Plus, a 3D design app for making things to 3D print, in the style of Tinkercad. You help the user by answering questions about their design and by building or changing it with the tools you have.

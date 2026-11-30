@@ -15,6 +15,14 @@ Settings → AI:
   LM Studio (`http://localhost:1234/v1`). Pick a model from the list. In the browser the server
   must be on the same computer; the desktop app can use one elsewhere.
 
+## Variables
+
+The AI can use the design's variables (the **ƒx** card) like you do: "make the wall thickness a
+variable and link the box's height to it", "set w to 50". It can create, change, rename and delete
+variables (`set_variable`, `delete_variable`, `list_variables`), and link a shape's size, position,
+settings (such as Sides) or radius for all edges to a formula (`link_field`, `unlink_field`). Each
+change is one undo step. The design summary it gets lists the variables and every shape's links.
+
 ## Web access
 
 With Anthropic, **Web access** (on by default, in Settings → AI) lets the AI search the web and read
@@ -40,7 +48,7 @@ or router. It isn't available in the browser, which can't read other sites.
 
 ## Code
 
-`src/renderer/ai/`: `tools.js` (3D tools), `lasertools.js`, `schema.js` (input checks),
+`src/renderer/ai/`: `tools.js` (3D tools), `moretools.js`, `vartools.js` (variables), `lasertools.js`, `schema.js` (input checks),
 `providers.js` (Anthropic and OpenAI-compatible adapters), `chat.js` (the loop), `config.js`
 (settings, keys, the desktop request bridge), `window.js`, `settings.js`. Desktop side:
 `electron/ai.js`. Tests: `npm run test:ai` (adapters) and `tools/smoke-ai.js` (in `npm run test:all`).
