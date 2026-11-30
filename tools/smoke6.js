@@ -41,7 +41,9 @@ fire(vp.canvas, 'pointerdown', s0); fire(vp.canvas, 'pointermove', scr(-70, 0, 6
 const bbBall = ed.bounds([ball]); out.cruiseZ = +bbBall.min.z.toFixed(2); check('cruise', Math.abs(bbBall.min.z - 20) < 0.5, out.cruiseZ);
 key('c');
 
-// click-to-place through the shape panel + keyboard commands
+// click-to-place through the shape panel + keyboard commands. Nothing selected first, so no
+// inspector covers the spot clicked (a small window, e.g. Windows CI at 1008 x 681, has little room)
+ed.select([]); await wait(30);
 const tile = [...document.querySelectorAll('.shape-tile')].find((t) => t.textContent === 'Pyramid');
 fire(tile, 'pointerdown', { clientX: 10, clientY: 10 }); window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 10, clientY: 10 }));
 check('placing', !!ed.placing && ed.tool === 'place', ed.tool);
