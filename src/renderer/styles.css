@@ -671,3 +671,5 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .var-error { color: var(--danger); font-size: 12px; padding: 0 2px 4px; }
 .var-foot { display: flex; align-items: center; gap: 10px; padding: 6px 10px 10px; flex-wrap: wrap; }
 .var-foot .insp-note { padding: 0; }
+.param .input.formula-box.linked, .gz-label.linked { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.gz-label.linked { border-color: var(--accent); }

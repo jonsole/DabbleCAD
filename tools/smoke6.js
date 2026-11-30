@@ -185,6 +185,59 @@ await shot('s-final');
   ed.load(lib.doc.newDoc());
   app.varCard.toggle(false);
 }
+// variables, part 2: shape options, edge radii, the size boxes on the handles, Pattern
+{
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const cyl = add('cylinder', 0, 0), box = add('box', 60, 0);
+  ed.addVariable({ name: 'n', expr: '6', kind: 'number' }); ed.addVariable({ name: 'r', expr: '2' }); ed.addVariable({ name: 'w', expr: '33' });
+  const nId = () => ed.variables.find((v) => v.name === 'n').id, rId = () => ed.variables.find((v) => v.name === 'r').id;
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(150); };
+  // Sides: the number by the slider takes a formula
+  ed.select([cyl.id]); await wait(80);
+  const sidesBox = [...app.inspectorEl.querySelectorAll('.param')].find((p) => p.querySelector('label').textContent === 'Sides').querySelector('.formula-box');
+  await typeIn(sidesBox, 'n * 2');
+  check('v2-param-link', ed.node(cyl.id).params.sides === 12 && ed.node(cyl.id).links['param.sides'].f === 'n * 2', ed.node(cyl.id).params);
+  ed.updateVariable(nId(), { expr: '8' });
+  check('v2-param-follows', ed.node(cyl.id).params.sides === 16, ed.node(cyl.id).params.sides);
+  ed.updateVariable(nId(), { expr: '100' });   // 200 sides is past the slider's end: refused, kept at 16
+  check('v2-param-range', ed.node(cyl.id).params.sides === 16 && (ed.linkProblems || []).some((p) => /above 96/.test(p.message)), ed.linkProblems);
+  ed.updateVariable(nId(), { expr: '5' });
+  ed.setParam('sides', 30, true);          // the slider
+  check('v2-param-slider-unlinks', !(ed.node(cyl.id).links || {})['param.sides'] && [...document.querySelectorAll('.toast')].some((t) => /Sides is no longer linked/.test(t.textContent)));
+  // the radius for all edges
+  ed.select([box.id]); await wait(80);
+  check('v2-round', (await ed.setField('round', 'r / 2')) === '' && ed.node(box.id).round === 1);
+  ed.updateVariable(rId(), { expr: '3' });
+  check('v2-round-follows', ed.node(box.id).round === 1.5, ed.node(box.id).round);
+  // edges rounded with the Edges tool: each keeps its link
+  ed.enterEdgeMode(); await wait(100);
+  ed.edgeMode.picked.clear(); ed.edgeMode.picked.add(0); ed.edgeMode.picked.add(1);
+  await ed.setEdgeField('r');
+  const er = () => (ed.node(box.id).edgeRounds || []);
+  check('v2-edge-link', er().length === 2 && er().every((e) => e.r === 3 && e.link && e.link.f === 'r') && ed.pickedEdgeLink(), er());
+  ed.updateVariable(rId(), { expr: '1.5' });
+  check('v2-edge-follows', er().every((e) => e.r === 1.5), er().map((e) => e.r));
+  ed.updateVariable(rId(), { name: 'rad' });
+  check('v2-edge-rename', er().every((e) => e.link.f === 'rad') && ed.node(box.id).links.round.f === 'rad / 2');
+  const back = lib.doc.deserializeDoc(lib.doc.serializeDoc(ed.doc));
+  check('v2-edge-saved', back.nodes.find((x) => x.id === box.id).edgeRounds.every((e) => e.link && e.link.f === 'rad'));
+  ed.exitEdgeMode(); await wait(50);
+  // the size box on a handle: a formula links it, and the box is marked
+  ed.select([box.id]); await wait(120);
+  app.gizmo._editLabel('y'); await wait(50);
+  const gi = document.querySelector('.gz-input'); gi.value = 'w + 2'; gi.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(300);
+  const bb = ed.bounds([ed.node(box.id)]);
+  check('v2-handle-box', ed.node(box.id).links['size.y'] && Math.abs((bb.max.y - bb.min.y) - 35) < 1e-6 && document.querySelector('.gz-label-y').classList.contains('linked'), [ed.node(box.id).links, bb.max.y - bb.min.y]);
+  // Pattern: formulas worked out once
+  ed.select([cyl.id]); const before = ed.doc.nodes.length;
+  lib.dialogs.patternDialog(app); await wait(100);
+  const pm = document.querySelector('.modal'), pins = pm.querySelectorAll('input.input');
+  pins[0].value = 'n - 2'; pins[1].value = 'w + 2';
+  [...pm.querySelectorAll('button')].find((x) => x.textContent === 'Create pattern').click(); await wait(300);
+  check('v2-pattern', ed.doc.nodes.length - before === 2, ed.doc.nodes.length - before);
+  await shot('v2-variables');
+  ed.load(lib.doc.newDoc());
+}
 // accessibility basics and the getting-started guide
 {
   const unnamed = [...document.querySelectorAll('button.btn')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));

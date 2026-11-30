@@ -1,7 +1,8 @@
 // On-canvas manipulators: resize / lift / rotate handles, dimension labels,
 // align + mirror controls, the ruler and sticky notes. Drawn as DOM over the canvas.
 import * as THREE from 'three';
-import { h, icon } from '../ui/dom.js';
+import { h, icon, toast } from '../ui/dom.js';
+import { evalFormula } from '../core/expr.js';
 import { about } from '../editor.js';
 
 const T = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
@@ -278,6 +279,12 @@ export class Gizmo {
         this.labels.y.el.textContent = formatLength(b.max.y - b.min.y, u);
         this.labels.z.el.textContent = formatLength(b.max.z - b.min.z, u);
         this.labels.e.el.textContent = '↕ ' + formatLength(b.min.z, u);
+        // linked to a variable: drawn in the accent colour (the formula shows when clicked)
+        for (const [k, f] of [['x', 'size.x'], ['y', 'size.y'], ['z', 'size.z'], ['e', 'pos.z']]) {
+          const link = ed.linkOf(f);
+          this.labels[k].el.classList.toggle('linked', !!link);
+          this.labels[k].el.title = link ? `= ${link.f} (linked)` : '';
+        }
         if (ed.ruler) {
           this.labels.rx.el.textContent = 'X ' + formatLength(b.min.x - ed.ruler.x, u);
           this.labels.ry.el.textContent = 'Y ' + formatLength(b.min.y - ed.ruler.y, u);
@@ -615,7 +622,10 @@ export class Gizmo {
     const b = this.box;
     const current = key === 'x' ? b.max.x - b.min.x : key === 'y' ? b.max.y - b.min.y : key === 'z' ? b.max.z - b.min.z
       : key === 'e' ? b.min.z : key === 'rx' ? b.min.x - ed.ruler.x : b.min.y - ed.ruler.y;
-    const input = h('input', { class: 'gz-input', type: 'text', value: formatLength(current, ed.units) });
+    // a linked size or height shows its formula; a formula typed here links it, as in the inspector
+    const fieldKey = key === 'x' || key === 'y' || key === 'z' ? 'size.' + key : key === 'e' ? 'pos.z' : null;
+    const link = fieldKey && ed.linkOf(fieldKey);
+    const input = h('input', { class: 'gz-input', type: 'text', value: link ? link.f : formatLength(current, ed.units) });
     const initial = input.value;
     const selKey = [...ed.selection].join(',');
     this.editingLabel = key;
@@ -630,18 +640,25 @@ export class Gizmo {
       finished = true;
       this.editingLabel = null;
       it.el.classList.remove('editing');
-      const v = parseLength(input.value, ed.units);
+      const text = input.value.trim();
       input.remove();
       // untouched text (the rounded prefill) or a selection that changed meanwhile is not an edit
-      const edited = input.value.trim() !== initial.trim() && [...ed.selection].join(',') === selKey;
-      if (apply && edited && isFinite(v) && Math.abs(v - current) > 1e-9) {
-        if (key === 'x' || key === 'y' || key === 'z') { if (v > 0) ed.setSize(key, v); }
-        else if (key === 'e') ed.setPosition('z', v);
-        else if (key === 'rx') ed.setPosition('x', ed.ruler.x + v);
+      const edited = text !== initial.trim() && [...ed.selection].join(',') === selKey;
+      const done = () => { this.refresh(); if (next) setTimeout(() => this._editLabel(next), 0); };
+      if (!(apply && edited)) return done();
+      if (fieldKey) {
+        // a number, arithmetic (40/3) or a formula with a variable (w * 2, which links it)
+        ed.setField(fieldKey, text).then((msg) => { if (msg) toast(msg, 'warn', 5000); done(); });
+        return;
+      }
+      // the ruler distances: worked out once (variables allowed), never linked
+      let v;
+      try { v = evalFormula(text, ed.solveVariables().values, 'length', ed.units); } catch (err) { toast(err.message, 'warn', 5000); return done(); }
+      if (Math.abs(v - current) > 1e-9) {
+        if (key === 'rx') ed.setPosition('x', ed.ruler.x + v);
         else if (key === 'ry') ed.setPosition('y', ed.ruler.y + v);
       }
-      this.refresh();
-      if (next) setTimeout(() => this._editLabel(next), 0);
+      done();
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();

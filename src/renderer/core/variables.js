@@ -1,7 +1,9 @@
 // Variables in a design (`doc.variables`) and the sizes linked to them (`node.links`).
 //
 //   doc.variables = [{ id, name, expr, unit, kind }]      kind 'length' (in `unit`) | 'number'
-//   node.links    = { 'size.x': { f: 'w * 2', unit: 'mm' }, 'pos.z': { f: 'base', unit: 'mm' } }
+//   node.links    = { 'size.x': { f: 'w * 2', unit: 'mm' }, 'pos.z': { f: 'base', unit: 'mm' },
+//                     'param.sides': { f: 'n' }, 'round': { f: 'r' } }
+//   node.edgeRounds[i].link = { f: 'r / 2', unit: 'mm' }   (an edge rounded with the Edges tool)
 //
 // A linked size is the shape's own size along its own X / Y / Z (so it means the same thing after
 // the shape is turned, grouped or ungrouped). A linked position is the low corner of the shape's
@@ -13,11 +15,56 @@ import { getGeometry, expandBox } from './geometry.js';
 import { solveVariables, evalFormula, variablesIn, ExprError } from './expr.js';
 
 export const LINK_KEYS = ['size.x', 'size.y', 'size.z', 'pos.x', 'pos.y', 'pos.z'];
+const isLinkKey = (k) => LINK_KEYS.includes(k) || k === 'round' || /^param\.[A-Za-z0-9_]+$/.test(k);
 const AXES = { x: 0, y: 1, z: 2 };
 const TOL = 1e-4;  // mm: closer than this, a value still matches its formula
 
-/** What a link key is, for messages: 'size.x' -> 'Size X'. */
-export const linkLabel = (key) => `${key.startsWith('size') ? 'Size' : 'Pos'} ${key.slice(-1).toUpperCase()}`;
+/** What a link key is, for messages: 'size.x' -> 'Size X', 'param.sides' -> 'Sides', 'edge.2' -> 'Edge radius'. */
+export function linkLabel(key, paramLabel = null) {
+  if (key.startsWith('size') || key.startsWith('pos')) return `${key.startsWith('size') ? 'Size' : 'Pos'} ${key.slice(-1).toUpperCase()}`;
+  if (key === 'round') return 'Edge radius (all edges)';
+  if (key.startsWith('edge')) return 'Edge radius';
+  const k = key.slice(6);
+  return paramLabel || k.charAt(0).toUpperCase() + k.slice(1);
+}
+
+/** Every link on a node, the Edges tool's edges included: [{ key, link }] (edges as 'edge.<index>'). */
+export function linksOf(node) {
+  const out = Object.entries(node.links || {}).map(([key, link]) => ({ key, link }));
+  (node.edgeRounds || []).forEach((e, i) => { if (e.link) out.push({ key: 'edge.' + i, link: e.link }); });
+  return out;
+}
+
+/**
+ * Rewrite or drop links across the design: fn(link, key, node) returns the link to keep (the same
+ * object, or a new one) or null to drop it (the value stays). Returns how many were changed.
+ */
+export function mapLinks(doc, fn) {
+  let n = 0;
+  eachNode(doc.nodes, (node) => {
+    if (node.links) {
+      let links = null;
+      for (const [k, l] of Object.entries(node.links)) {
+        const r = fn(l, k, node);
+        if (r !== l) { links = links || { ...node.links }; n++; if (r) links[k] = r; else delete links[k]; }
+      }
+      if (links) { if (Object.keys(links).length) node.links = links; else delete node.links; }
+    }
+    if (node.edgeRounds && node.edgeRounds.some((e) => e.link)) {
+      let changed = false;
+      const next = node.edgeRounds.map((e, i) => {
+        if (!e.link) return e;
+        const r = fn(e.link, 'edge.' + i, node);
+        if (r === e.link) return e;
+        changed = true; n++;
+        const { link, ...rest } = e;
+        return r ? { ...rest, link: r } : rest;
+      });
+      if (changed) node.edgeRounds = next;
+    }
+  });
+  return n;
+}
 
 /** Each node with the world matrix of the group it is in (identity at the top level). */
 export function eachNode(nodes, fn, parent = new THREE.Matrix4()) {
@@ -85,45 +132,80 @@ export function solve(doc) {
   return solveVariables((doc.variables || []).map((v) => ({ name: v.name, expr: v.expr, unit: v.unit || 'mm', kind: v.kind || 'length' })));
 }
 
+/** What a link key holds: a length (sizes, positions) or a shape's own number (options, radii). */
+const kindOf = (key) => (key.startsWith('size') || key.startsWith('pos') ? 'length' : 'value');
+
 /** The value a link should have, or throws ExprError. */
-export function linkValue(link, values) {
-  return evalFormula(link.f, values, 'length', link.unit || 'mm');
+export function linkValue(link, values, key = 'size.x') {
+  return evalFormula(link.f, values, kindOf(key), link.unit || 'mm');
 }
 
-/** Does this link name a variable the design does not have (any more)? */
+/** Check a value for an option (its range, whole steps). Returns the value to use, or throws ExprError. */
+export function fitParam(def, v) {
+  if (!def) return v;
+  if (def.step >= 1 && Number.isInteger(def.step)) v = Math.round(v);
+  if (def.min !== undefined && v < def.min - 1e-9) throw new ExprError(`${def.label} can't be below ${def.min}`);
+  if (def.max !== undefined && v > def.max + 1e-9) throw new ExprError(`${def.label} can't be above ${def.max}`);
+  return v;
+}
+
+/** The variables a link names that the design does not have (any more). */
 const missing = (link, doc) => {
   const names = new Set((doc.variables || []).map((v) => v.name));
   return variablesIn(link.f).filter((n) => !names.has(n));
 };
 
+/** The value a link's target has now (mm, or the option's own number), or null when unknown. */
+function current(node, parent, key) {
+  if (key.startsWith('size')) { const s = ownSize(node, parent); return s && s[AXES[key.slice(-1)]]; }
+  if (key.startsWith('pos')) { const p = worldMin(node, parent); return p && p[AXES[key.slice(-1)]]; }
+  if (key === 'round') return node.round || 0;
+  if (key.startsWith('param.')) { const v = node.params && node.params[key.slice(6)]; return typeof v === 'number' ? v : null; }
+  if (key.startsWith('edge.')) { const e = (node.edgeRounds || [])[+key.slice(5)]; return e ? e.r : null; }
+  return null;
+}
+
+const PASS = (key) => (key.startsWith('size') ? 1 : key.startsWith('pos') ? 2 : 0);
+
 /**
- * Work every link out again and put the values into the shapes. Sizes go first (they keep the
- * low corner), then positions. Returns { changed: ids, problems: [{ id, key, message }],
- * dropped: [{ id, key, names }] } - a link naming a variable that is not in the design is
- * dropped (its value is kept); one that fails for another reason stays, with its last value.
+ * Work every link out again and put the values into the shapes: options and edge radii first
+ * (they change the shape), then sizes (which keep the low corner), then positions.
+ * `paramDef(node, key)` gives an option's range. Returns { changed: ids, problems:
+ * [{ id, key, message }], dropped: [{ id, key, names }] }: a link naming a variable the design
+ * does not have is dropped (the value stays); one that fails for another reason stays, as it was.
  */
-export function applyLinks(doc, solved = solve(doc)) {
+export function applyLinks(doc, solved = solve(doc), { paramDef = () => null } = {}) {
   const changed = new Set(), problems = [], dropped = [];
+  // links to variables that are gone end first
+  mapLinks(doc, (link, key, node) => {
+    const gone = missing(link, doc);
+    if (!gone.length) return link;
+    dropped.push({ id: node.id, key, names: gone });
+    return null;
+  });
   const work = [];
-  eachNode(doc.nodes, (n, parent) => { if (n.links && Object.keys(n.links).length) work.push([n, parent]); });
-  for (const pass of ['size', 'pos']) {
+  eachNode(doc.nodes, (n, parent) => { if (linksOf(n).length) work.push([n, parent]); });
+  for (const pass of [0, 1, 2]) {
     for (const [n, parent] of work) {
-      for (const key of LINK_KEYS) {
-        const link = n.links && n.links[key];
-        if (!link || !key.startsWith(pass)) continue;
-        const gone = missing(link, doc);
-        if (gone.length) {
-          const links = { ...n.links }; delete links[key];
-          n.links = Object.keys(links).length ? links : undefined;
-          if (!n.links) delete n.links;
-          dropped.push({ id: n.id, key, names: gone });
-          continue;
-        }
+      for (const { key, link } of linksOf(n)) {
+        if (PASS(key) !== pass) continue;
         let v;
-        try { v = linkValue(link, solved.values); } catch (e) { problems.push({ id: n.id, key, message: e instanceof ExprError ? e.message : String(e.message || e) }); continue; }
-        if (pass === 'size' && !(v > 0)) { problems.push({ id: n.id, key, message: 'A size must be more than 0' }); continue; }
-        const i = AXES[key.slice(-1)];
-        const did = pass === 'size' ? setOwnSize(n, parent, i, v) : setWorldMin(n, parent, i, v);
+        try {
+          v = linkValue(link, solved.values, key);
+          if (key.startsWith('param.')) v = fitParam(paramDef(n, key.slice(6)), v);
+          if (key.startsWith('size') && !(v > 0)) throw new ExprError('A size must be more than 0');
+          if ((key === 'round' || key.startsWith('edge.')) && v < 0) throw new ExprError("A radius can't be below 0");
+        } catch (e) { problems.push({ id: n.id, key, message: e instanceof ExprError ? e.message : String(e.message || e) }); continue; }
+        let did = false;
+        if (pass === 1) did = setOwnSize(n, parent, AXES[key.slice(-1)], v);
+        else if (pass === 2) did = setWorldMin(n, parent, AXES[key.slice(-1)], v);
+        else if (Math.abs((current(n, parent, key) ?? NaN) - v) > 1e-12 || current(n, parent, key) == null) {
+          // values are replaced, never changed in place (copies share them)
+          if (key === 'round') n.round = v;
+          else if (key.startsWith('param.')) n.params = { ...n.params, [key.slice(6)]: v };
+          else { const i = +key.slice(5); n.edgeRounds = n.edgeRounds.map((e, k) => (k === i ? { ...e, r: v } : e)); }
+          did = true;
+        }
         if (did) changed.add(n.id);
       }
     }
@@ -132,26 +214,24 @@ export function applyLinks(doc, solved = solve(doc)) {
 }
 
 /**
- * Links whose shape no longer has the formula's value: it was moved, resized or turned directly.
- * Those links are removed (the shape keeps its new value). Returns [{ id, name, key, f }].
+ * Links whose shape no longer has the formula's value: it was moved, resized, turned or set
+ * directly. Those links are removed (the shape keeps its new value). Returns [{ id, name, key, f }].
  */
-export function dropOverridden(doc, solved = solve(doc)) {
+export function dropOverridden(doc, solved = solve(doc), { paramDef = () => null } = {}) {
   const out = [];
-  eachNode(doc.nodes, (n, parent) => {
-    if (!n.links) return;
-    for (const key of Object.keys(n.links)) {
-      const link = n.links[key];
-      let want;
-      try { want = linkValue(link, solved.values); } catch { continue; }   // a failing link is kept as it is
-      const i = AXES[key.slice(-1)];
-      const have = key.startsWith('size') ? ownSize(n, parent) : worldMin(n, parent);
-      if (!have) continue;
-      if (Math.abs(have[i] - want) > TOL * Math.max(1, Math.abs(want))) {
-        out.push({ id: n.id, name: n.name, key, f: link.f });
-        const links = { ...n.links }; delete links[key];
-        if (Object.keys(links).length) n.links = links; else delete n.links;
-      }
-    }
+  const parents = new Map();
+  eachNode(doc.nodes, (n, parent) => parents.set(n, parent));
+  mapLinks(doc, (link, key, node) => {
+    let want;
+    try {
+      want = linkValue(link, solved.values, key);
+      if (key.startsWith('param.')) want = fitParam(paramDef(node, key.slice(6)), want);
+    } catch { return link; }          // a failing link is kept as it is
+    const have = current(node, parents.get(node), key);
+    if (have == null) return link;
+    if (Math.abs(have - want) <= TOL * Math.max(1, Math.abs(want))) return link;
+    out.push({ id: node.id, name: node.name, key, f: link.f });
+    return null;
   });
   return out;
 }
@@ -160,7 +240,7 @@ export function dropOverridden(doc, solved = solve(doc)) {
 export function usersOf(doc, name) {
   const out = [];
   eachNode(doc.nodes, (n) => {
-    for (const [key, link] of Object.entries(n.links || {})) if (variablesIn(link.f).includes(name)) out.push({ node: n, key, link });
+    for (const { key, link } of linksOf(n)) if (variablesIn(link.f).includes(name)) out.push({ node: n, key, link });
   });
   return out;
 }
@@ -180,9 +260,13 @@ export function cleanVariables(list) {
 export function cleanLinks(links) {
   if (!links || typeof links !== 'object') return undefined;
   const out = {};
-  for (const key of LINK_KEYS) {
-    const l = links[key];
-    if (l && typeof l.f === 'string' && l.f.trim()) out[key] = { f: l.f, unit: ['mm', 'in', 'brick', 'cm'].includes(l.unit) ? l.unit : 'mm' };
+  for (const [key, l] of Object.entries(links)) {
+    const ok = cleanLink(l);
+    if (isLinkKey(key) && ok) out[key] = ok;
   }
   return Object.keys(out).length ? out : undefined;
+}
+/** One link { f, unit }, or undefined when it isn't one. */
+export function cleanLink(l) {
+  return l && typeof l.f === 'string' && l.f.trim() ? { f: l.f, unit: ['mm', 'in', 'brick', 'cm'].includes(l.unit) ? l.unit : 'mm' } : undefined;
 }

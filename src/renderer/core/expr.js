@@ -193,6 +193,11 @@ export function evaluate(tree, scope, unit = 'mm') {
  * filling a length is in the formula's unit (`40` typed in inches is 40 in).
  */
 export function finish(r, kind, unit = 'mm') {
+  // a shape's own number (Sides, a radius...): a plain number as it is, a length in mm
+  if (kind === 'value') {
+    if (r.d === 0 || r.d === 1) return r.v;
+    throw new ExprError('This is an area, not a size');
+  }
   if (kind === 'length') {
     if (r.d === 1) return r.v;
     if (r.d === 0) return r.v * (UNIT_MM[unit] || 1);
