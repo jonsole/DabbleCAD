@@ -70,6 +70,15 @@ export async function settingsDialog(app) {
   };
   themeSeg.append(themeBtn('dark', 'Dark'), themeBtn('light', 'Light'));
 
+  // how much room the interface takes: the space around things, not the text
+  const densitySeg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Density' });
+  const curDensity = s.density === 'compact' || s.density === 'dense' ? s.density : 'comfortable';
+  for (const [id, label] of [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['dense', 'Very compact']]) {
+    const b = button({ label, cls: curDensity === id ? 'active' : '', onClick: () => { app.setDensity(id); [...densitySeg.children].forEach((c) => c.classList.toggle('active', c === b)); } });
+    b.dataset.density = id;
+    densitySeg.append(b);
+  }
+
   const gpuSel = h('select', { class: 'select' },
     h('option', { value: 'auto' }, 'Use GPU when available (recommended)'),
     h('option', { value: 'off' }, 'Software rendering (CPU only)'));
@@ -95,6 +104,7 @@ export async function settingsDialog(app) {
       row('Laser', 'Draw, set up cuts and engraves, and run a laser.', ws('laser'))),
     h('div', { class: 'set-group' }, h('h4', {}, 'Appearance'),
       row('Theme', `${APP_NAME} starts in dark mode; switch to light any time.`, themeSeg),
+      row('Density', 'How much space there is around buttons, boxes and panels. Text stays the same size.', densitySeg),
       row('Shadows', 'Soft shadows on the workplane.', toggle(s.shadows !== false, (v) => app.patchSettings({ shadows: v }))),
       row('Show edges', 'Draw outline edges on every shape.', toggle(!!s.edges, (v) => app.patchSettings({ edges: v }))),
       row('Dimension labels', 'Show editable sizes next to the selection.', toggle(s.showDims !== false, (v) => app.patchSettings({ showDims: v })))),

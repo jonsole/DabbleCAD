@@ -39,6 +39,7 @@ export class App {
   async init() {
     this.settings = await platform.getSettings();
     document.documentElement.dataset.theme = this.settings.theme === 'light' ? 'light' : 'dark';
+    this.applyDensity(this.settings.density);
     await initFonts();
     await initSolid();
     this.designId = null;
@@ -589,6 +590,23 @@ export class App {
     this.editor.parts.refresh();
     this.gizmo.refresh();
     toast(on ? 'Move arrows on' : 'Move arrows off', 'info', 1500);
+  }
+
+  /**
+   * How much room the interface takes: 'comfortable' (the default), 'compact' or 'dense' (Very
+   * compact). Every padding, margin and gap, and the controls' heights, follow it (styles.css).
+   */
+  applyDensity(density) {
+    const d = density === 'compact' || density === 'dense' ? density : 'comfortable';
+    if (d === 'comfortable') delete document.documentElement.dataset.density; else document.documentElement.dataset.density = d;
+    // the views change size as the toolbars and panels do
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    return d;
+  }
+
+  setDensity(density) {
+    const d = this.applyDensity(density);
+    this.patchSettings({ density: d });
   }
 
   setTheme(theme) {

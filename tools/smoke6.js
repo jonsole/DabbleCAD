@@ -238,6 +238,25 @@ await shot('s-final');
   await shot('v2-variables');
   ed.load(lib.doc.newDoc());
 }
+// density (Settings → Appearance): less space around things, text the same size
+{
+  const tb = () => document.querySelector('#app > .toolbar').getBoundingClientRect().height;
+  const font = () => getComputedStyle(app.btn.cruise.querySelector('.btn-label') || app.btn.cruise).fontSize;
+  const h0 = tb(), f0 = font();
+  check('density-default', !document.documentElement.dataset.density && getComputedStyle(document.documentElement).getPropertyValue('--d').trim() === '1');
+  document.querySelector('.btn[title="Settings"]').click(); await wait(400);
+  const seg = document.querySelector('.modal .segmented[aria-label="Density"]');
+  check('density-control', !!seg && seg.children.length === 3 && seg.querySelector('.active').dataset.density === 'comfortable');
+  seg.querySelector('[data-density="dense"]').click(); await wait(80);
+  const h1 = tb();
+  check('density-dense', document.documentElement.dataset.density === 'dense' && app.settings.density === 'dense' && h1 < h0 - 4 && font() === f0, [h0, h1, f0, font()]);
+  seg.querySelector('[data-density="compact"]').click(); await wait(80);
+  const h2 = tb();
+  check('density-compact', document.documentElement.dataset.density === 'compact' && h2 < h0 && h2 > h1, [h0, h2, h1]);
+  seg.querySelector('[data-density="comfortable"]').click(); await wait(80);
+  check('density-back', !document.documentElement.dataset.density && app.settings.density === 'comfortable' && Math.abs(tb() - h0) < 0.5);
+  document.querySelector('.modal-head .btn').click(); await wait(60);
+}
 // accessibility basics and the getting-started guide
 {
   const unnamed = [...document.querySelectorAll('button.btn')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));
