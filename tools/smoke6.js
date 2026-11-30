@@ -122,6 +122,69 @@ await shot('s-final');
   stripBtn('Delete').click(); await wait(300);
   check('strip-delete', ed.doc.nodes.length === count - 2 && strip().hidden === true, ed.doc.nodes.length);
 }
+// variables: named sizes, Size / Pos boxes linked to formulas (typed in the real boxes and the card)
+{
+  ed.selection.clear(); ed.emit('selection');
+  const box = add('box', 60, -60);
+  ed.select([box.id]); await wait(60);
+  const vsize = () => { const b = ed.bounds([ed.node(box.id)]); return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => +v.toFixed(3)); };
+  const insp = () => app.inspectorEl;
+  // open Position & size, then find the Size and Pos rows
+  const sec = [...insp().querySelectorAll('details.insp-section')].find((d) => d.querySelector('summary').textContent === 'Position & size');
+  if (sec && !sec.open) { sec.open = true; await wait(30); }
+  const row = (label) => [...insp().querySelectorAll('.xyz')].find((r) => r.firstChild && r.firstChild.textContent === label);
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(80); };
+  // the card: toolbar button, add a variable, rename it, give it a formula
+  app.btn.variables.click(); await wait(60);
+  check('var-card-open', !app.varCard.el.hidden && app.btn.variables.classList.contains('active'));
+  [...app.varCard.el.querySelectorAll('button')].find((b) => b.textContent.includes('New variable')).click(); await wait(60);
+  let names = [...app.varCard.el.querySelectorAll('.var-name')];
+  await typeIn(names[names.length - 1], 'len');
+  let exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  await typeIn(exprs[exprs.length - 1], '35');
+  check('var-made', ed.variables.some((v) => v.name === 'len' && v.expr === '35'), ed.variables);
+  // link the box's Size X by typing a formula in the box
+  ed.select([box.id]); await wait(60);
+  await typeIn(row('Size').querySelector('.ax-x'), 'len + 5');
+  check('var-linked', ed.node(box.id).links && ed.node(box.id).links['size.x'].f === 'len + 5' && vsize()[0] === 40, [ed.node(box.id).links, vsize()]);
+  check('var-box-marked', row('Size').querySelector('.ax-x').classList.contains('linked'));
+  // change the variable in the card: the box follows, as one undo step
+  exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  const lenIn = exprs.find((i) => i.value === '35');
+  await typeIn(lenIn, '55');
+  check('var-follows', vsize()[0] === 60, vsize());
+  ed.undo(); await wait(30);
+  check('var-undo', vsize()[0] === 40 && ed.variables.find((v) => v.name === 'len').expr === '35', [vsize(), ed.variables]);
+  ed.redo(); await wait(30);
+  // a refused formula: the card says why and nothing changes
+  exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  await typeIn(exprs.find((i) => i.value === '55'), 'len * 2');
+  check('var-refused', !!app.varCard.el.querySelector('.var-error') && ed.variables.find((v) => v.name === 'len').expr === '55', app.varCard.el.textContent);
+  // a plain number typed in the box ends the link
+  ed.select([box.id]); await wait(60);
+  await typeIn(row('Size').querySelector('.ax-x'), '25');
+  check('var-unlinked', !(ed.node(box.id).links && ed.node(box.id).links['size.x']) && vsize()[0] === 25, [ed.node(box.id).links, vsize()]);
+  // dragging (here: a nudge) a linked position ends that link, with a toast
+  await typeIn(row('Pos').querySelector('.ax-z'), 'len / 11');
+  check('var-pos', Math.abs(ed.bounds([ed.node(box.id)]).min.z - 5) < 1e-6, ed.bounds([ed.node(box.id)]).min.z);
+  ed.nudge(0, 0, 2); await wait(30);
+  check('var-pos-broken', !(ed.node(box.id).links && ed.node(box.id).links['pos.z']) && [...document.querySelectorAll('.toast')].some((t) => /no longer linked to len \/ 11/.test(t.textContent)));
+  await shot('v-variables');
+  // save and open again: variables and links come back
+  await typeIn(row('Size').querySelector('.ax-y'), 'len / 2');
+  const saved = lib.doc.serializeDoc(ed.doc);
+  ed.load(lib.doc.deserializeDoc(saved)); await wait(60);
+  const re = ed.doc.nodes.find((n) => n.links && n.links['size.y']);
+  check('var-reload', ed.variables.some((v) => v.name === 'len' && v.expr === '55') && re && re.links['size.y'].f === 'len / 2', ed.variables);
+  // a file whose variables were lost (an older version saved it): the link ends, the size stays
+  const raw = JSON.parse(saved); delete raw.variables;
+  ed.load(lib.doc.deserializeDoc(JSON.stringify(raw))); await wait(60);
+  const lost = ed.doc.nodes.find((n) => n.id === re.id);
+  const lb = ed.bounds([lost]);
+  check('var-lost', !lost.links && Math.abs((lb.max.y - lb.min.y) - 27.5) < 1e-6 && [...document.querySelectorAll('.toast')].some((t) => /no variable len/.test(t.textContent)), [lost.links, lb.max.y - lb.min.y]);
+  ed.load(lib.doc.newDoc());
+  app.varCard.toggle(false);
+}
 // accessibility basics and the getting-started guide
 {
   const unnamed = [...document.querySelectorAll('button.btn')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));

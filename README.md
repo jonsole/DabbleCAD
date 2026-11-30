@@ -178,6 +178,12 @@ storage instead and are separate from the desktop library.
   **Corner** to move corners. Drag the arrows or type a distance. Moves stay editable
   and work on groups too.
 - Resize, rotate, lift, mirror, align, and type exact dimensions.
+- **Variables:** named sizes like `wall = 3` or `w = 40` (the **ƒx** button on the toolbar). Type a
+  formula with one into a Size or Pos box, such as `w * 2` or `wall + 1`, and the box is linked: change
+  the variable and every linked shape follows. Formulas take `+ - * / ^`, brackets, units (`2 in + 5 mm`)
+  and `sqrt`, `min`, `max`, `round`, `floor`, `ceil`, `sin`, `cos`, `tan`. A linked size is the shape's
+  own size, so it stays right when the shape is turned or grouped. Typing a plain number, or dragging
+  the shape, ends a link (Undo brings it back).
 - **Context strip:** what you can do with the selection (copy, delete, group, align, mirror,
   split, pattern, drop, Properties) floats in a small strip at the top of the view, as in
   ElectroCAD; the toolbar keeps only what always applies. Drag the strip's grip to move it;

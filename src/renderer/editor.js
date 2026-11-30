@@ -5,6 +5,8 @@ import { kindName } from './core/shapes.js';
 import { getGeometry, expandBox, getEdges, measure, nodeEdgeData, edgeRoundIndex, stats as geoStats } from './core/geometry.js';
 import { toast } from './ui/dom.js';
 import { PartTool } from './parttool.js';
+import * as V from './core/variables.js';
+import { parse as parseExpr, evalFormula, usesVariables, renameIn, badName, normalize as normalizeExpr, UNIT_MM } from './core/expr.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -64,6 +66,16 @@ const S = (x, y, z) => new THREE.Matrix4().makeScale(x, y, z);
 /** Transform about a pivot point. */
 export const about = (pivot, m) => T(pivot.x, pivot.y, pivot.z).multiply(m).multiply(T(-pivot.x, -pivot.y, -pivot.z));
 
+/** A copy keeps its size links but not its position links (it is put somewhere else). */
+function withoutPosLinks(node) {
+  if (node.links) {
+    const links = Object.fromEntries(Object.entries(node.links).filter(([k]) => !k.startsWith('pos')));
+    if (Object.keys(links).length) node.links = links; else delete node.links;
+  }
+  if (node.children) node.children.forEach(withoutPosLinks);
+  return node;
+}
+
 export class Editor extends Emitter {
   constructor(viewport, settings) {
     super();
@@ -96,6 +108,7 @@ export class Editor extends Emitter {
 
   // ---------------------------------------------------------------- document lifecycle
   load(doc) {
+    if (!Array.isArray(doc.variables)) doc.variables = [];
     this.exitEdgeMode(false);
     this.parts.end();
     this.editing = null;
@@ -108,6 +121,8 @@ export class Editor extends Emitter {
     this.setTool('select');
     this.viewport.setWorkplaneSize(doc.workplane.width, doc.workplane.length);
     this.viewport.setGridStep(this.gridStep(), this.units === 'brick' ? 4 : 10);
+    // links naming a variable the file has lost (saved by an older version) end; values stay
+    this._relink();
     this.sync();
     this.history.reset(this._snapshot());
     this.emit('doc', { loaded: true });
@@ -131,6 +146,7 @@ export class Editor extends Emitter {
     return {
       nodes: this.doc.nodes.map((n) => cloneNode(n)),
       notes: this.doc.notes.map((n) => ({ ...n, pos: [...n.pos] })),
+      variables: (this.doc.variables || []).map((v) => ({ ...v })),
       selection: [...this.selection],
     };
   }
@@ -138,6 +154,7 @@ export class Editor extends Emitter {
   _restore(state) {
     this.doc.nodes = state.nodes.map((n) => cloneNode(n));
     this.doc.notes = state.notes.map((n) => ({ ...n, pos: [...n.pos] }));
+    this.doc.variables = (state.variables || []).map((v) => ({ ...v }));
     const ids = new Set(this.doc.nodes.map((n) => n.id));
     this.selection = new Set(state.selection.filter((id) => ids.has(id)));
     if (this.edgeMode) {
@@ -156,6 +173,7 @@ export class Editor extends Emitter {
 
   commit(label = null) {
     if (this._batch) { this._batch.dirty = true; if (label) this._batch.label = label; return; }
+    this._dropOverriddenLinks();
     this.history.push(this._snapshot(), label);
     this.emit('doc', {});
     this.emit('history');
@@ -270,7 +288,8 @@ export class Editor extends Emitter {
   }
 
   refreshOutlines() {
-    for (const [id, mesh] of this.meshes) { this._syncOutline(mesh, this.selection.has(id)); mesh.updateMatrixWorld(true); }
+    const lit = this.highlight || new Set();
+    for (const [id, mesh] of this.meshes) { this._syncOutline(mesh, this.selection.has(id) || lit.has(id)); mesh.updateMatrixWorld(true); }
     this.viewport.requestRender();
   }
 
@@ -1092,10 +1111,11 @@ export class Editor extends Emitter {
       const c = cloneNode(n, true);
       c.locked = false;
       mat4(c.matrix).premultiply(delta).toArray(c.matrix);
-      return c;
+      return withoutPosLinks(c);
     });
     this.doc.nodes.push(...fresh);
     this.selection = new Set(fresh.map((n) => n.id));
+    this._relink();          // a shape pasted from another design may name variables this one lacks
     this.sync();
     this.commit();
     this.emit('selection');
@@ -1104,7 +1124,7 @@ export class Editor extends Emitter {
   _duplicateInPlace() {
     const nodes = this.selectedNodes();
     if (!nodes.length) return [];
-    const fresh = nodes.map((n) => { const c = cloneNode(n, true); c.locked = false; return c; });
+    const fresh = nodes.map((n) => { const c = cloneNode(n, true); c.locked = false; return withoutPosLinks(c); });
     this.doc.nodes.push(...fresh);
     this.selection = new Set(fresh.map((n) => n.id));
     this.sync();
@@ -1120,7 +1140,7 @@ export class Editor extends Emitter {
     const repeat = ds && nodes.length === ds.start.size && nodes.every((n) => ds.start.has(n.id));
     const start = new Map();
     const fresh = nodes.map((n) => {
-      const c = cloneNode(n, true);
+      const c = withoutPosLinks(cloneNode(n, true));
       c.locked = false;
       if (repeat) {
         const cur = mat4(n.matrix);
@@ -1509,6 +1529,191 @@ export class Editor extends Emitter {
     if (b.isEmpty() || !isFinite(value)) return;
     const d = value - b.min[axis];
     this.transformSelection(T(axis === 'x' ? d : 0, axis === 'y' ? d : 0, axis === 'z' ? d : 0), nodes);
+  }
+
+  // ---------------------------------------------------------------- variables
+  /** The design's variables: [{ id, name, expr, unit, kind }]. */
+  get variables() { return this.doc.variables || (this.doc.variables = []); }
+  solveVariables() { return V.solve(this.doc); }
+  _hasLinks() { let any = false; V.eachNode(this.doc.nodes, (n) => { if (n.links) any = true; }); return any; }
+
+  /** Put every linked value into its shape again; tell the app about links that were dropped. */
+  _relink() {
+    if (!this._hasLinks()) { this.linkProblems = []; return { changed: [], problems: [], dropped: [] }; }
+    const r = V.applyLinks(this.doc);
+    this.linkProblems = r.problems;
+    if (r.dropped.length) this.emit('links', { dropped: r.dropped.map((d) => ({ ...d, name: this._nodeName(d.id) })) });
+    return r;
+  }
+
+  /** On every change: a linked value that was changed directly (dragged, typed, turned) is no longer linked. */
+  _dropOverriddenLinks() {
+    if (!this._hasLinks()) return;
+    const broken = V.dropOverridden(this.doc);
+    if (broken.length) this.emit('links', { broken: broken.map((b) => ({ ...b, name: this._nodeName(b.id) })) });
+  }
+
+  _nodeName(id) {
+    let name = '';
+    V.eachNode(this.doc.nodes, (n) => { if (n.id === id) name = n.name || kindName(n); });
+    return name;
+  }
+
+  /** Check a variable list: returns an error message for `name` (or for the list), or ''. */
+  _checkVariables(list, name) {
+    const { errors } = V.solve({ variables: list });
+    return errors.get(name) || '';
+  }
+
+  /** Add a variable. Returns '' or a message saying why not. */
+  addVariable({ name, expr, unit = this.units, kind = 'length' }) {
+    name = String(name || '').trim(); expr = normalizeExpr(expr);
+    const bad = badName(name) || (this.variables.some((v) => v.name === name) ? `There is already a variable called ${name}` : '');
+    if (bad) return bad;
+    try { parseExpr(expr); } catch (e) { return e.message; }
+    const list = [...this.variables, { id: uid('v'), name, expr, unit, kind }];
+    const err = this._checkVariables(list, name);
+    if (err) return err;
+    this.doc.variables = list;
+    this.commit(`New variable ${name}`);
+    this.emit('variables');
+    return '';
+  }
+
+  /**
+   * Change a variable (its name, formula, unit or kind). A new name is written into every formula
+   * that used the old one. Everything linked to it is worked out again: one undo step.
+   * Returns '' or a message saying why not (nothing is changed then).
+   */
+  updateVariable(id, patch) {
+    const old = this.variables.find((v) => v.id === id);
+    if (!old) return 'That variable is gone';
+    const next = { ...old, ...patch };
+    next.name = String(next.name).trim(); next.expr = normalizeExpr(next.expr);
+    const renamed = next.name !== old.name;
+    if (renamed) {
+      const bad = badName(next.name) || (this.variables.some((v) => v.id !== id && v.name === next.name) ? `There is already a variable called ${next.name}` : '');
+      if (bad) return bad;
+    }
+    try { parseExpr(next.expr); } catch (e) { return e.message; }
+    const list = this.variables.map((v) => {
+      if (v.id === id) return next;
+      return renamed ? { ...v, expr: renameIn(v.expr, old.name, next.name) } : v;
+    });
+    const err = this._checkVariables(list, next.name);
+    if (err) return err;
+    // a value a link would get must still make sense (a size above zero)
+    if (renamed) {
+      V.eachNode(this.doc.nodes, (n) => {
+        if (!n.links) return;
+        let links = null;
+        for (const [k, l] of Object.entries(n.links)) {
+          const f = renameIn(l.f, old.name, next.name);
+          if (f !== l.f) { links = links || { ...n.links }; links[k] = { ...l, f }; }
+        }
+        if (links) n.links = links;
+      });
+    }
+    this.doc.variables = list;
+    const r = this._relink();
+    this.sync();
+    const label = renamed && patch.expr === undefined ? `Rename ${old.name} to ${next.name}` : `${next.name} = ${next.expr}`;
+    this.commit(label);
+    this.emit('variables');
+    this.emit('selection');
+    return r.problems.length ? `Some sizes could not follow: ${r.problems[0].message}` : '';
+  }
+
+  /** Who uses a variable: { links: [{ node, key }], variables: [names] }. */
+  variableUsers(name) {
+    return { links: V.usersOf(this.doc, name), variables: V.variablesUsing(this.doc, name).map((v) => v.name) };
+  }
+
+  /**
+   * Delete a variable. Sizes linked to it keep their current values (and are no longer linked);
+   * variables worked out from it become their current values. One undo step.
+   */
+  removeVariable(id) {
+    const old = this.variables.find((v) => v.id === id);
+    if (!old) return;
+    const { values } = this.solveVariables();
+    const list = this.variables.filter((v) => v.id !== id).map((v) => {
+      if (!V.variablesUsing({ variables: [v] }, old.name).length) return v;
+      const val = values.get(v.name);
+      if (!val) return v;
+      const shown = v.kind === 'number' ? val.v : val.v / (UNIT_MM[v.unit] || 1);
+      return { ...v, expr: String(+shown.toPrecision(10)) };
+    });
+    V.eachNode(this.doc.nodes, (n) => {
+      if (!n.links) return;
+      const links = Object.fromEntries(Object.entries(n.links).filter(([, l]) => !V.usersOf({ nodes: [{ links: { k: l } }] }, old.name).length));
+      if (Object.keys(links).length) n.links = links; else delete n.links;
+    });
+    this.doc.variables = list;
+    this.commit(`Delete variable ${old.name}`);
+    this.emit('variables');
+    this.emit('selection');
+  }
+
+  /** Outline the shapes using a variable (null: none). Top-level shapes are outlined for their parts. */
+  highlightVariable(name) {
+    const lit = new Set();
+    if (name) {
+      for (const top of this.doc.nodes) {
+        let uses = false;
+        V.eachNode([top], (n) => { for (const l of Object.values(n.links || {})) if (V.usersOf({ nodes: [{ links: { k: l } }] }, name).length) uses = true; });
+        if (uses) lit.add(top.id);
+      }
+    }
+    this.highlight = lit;
+    this.refreshOutlines();
+  }
+
+  /** The link on the selected shape's field (`size.x`, `pos.z`...), or null. */
+  linkOf(key, node = this.selectedNodes().length === 1 ? this.selectedNodes()[0] : null) {
+    return node && node.links && node.links[key] ? node.links[key] : null;
+  }
+
+  /** What a linked field is worth now (mm), or null when it can't be worked out. */
+  linkedValue(key, node) {
+    const link = this.linkOf(key, node);
+    if (!link) return null;
+    try { return V.linkValue(link, this.solveVariables().values); } catch { return null; }
+  }
+
+  /**
+   * A Size or Pos field typed in (key 'size.x' ... 'pos.z'). A formula naming a variable links the
+   * field (one shape selected); a number or plain arithmetic just sets it, and ends any link.
+   * Returns '' or a message saying why it was not taken.
+   */
+  setField(key, text, { uniform = false } = {}) {
+    text = normalizeExpr(text);
+    if (!text) return '';
+    const axis = key.slice(-1), size = key.startsWith('size');
+    const nodes = this.movableNodes();
+    if (!nodes.length) return '';
+    let solved;
+    if (usesVariables(text)) {
+      if (nodes.length !== 1) return 'Select one shape to link a size to a variable';
+      const node = nodes[0];
+      solved = this.solveVariables();
+      let v;
+      try { v = evalFormula(text, solved.values, 'length', this.units); } catch (e) { return e.message; }
+      if (size && !(v > 0)) return 'A size must be more than 0';
+      node.links = { ...(node.links || {}), [key]: { f: text, unit: this.units } };
+      this._relink();
+      this.sync();
+      this.commit(`${V.linkLabel(key)} = ${text}`);
+      this.emit('selection');
+      return '';
+    }
+    let v;
+    try { v = evalFormula(text, new Map(), 'length', this.units); } catch (e) { return e.message; }
+    if (size && !(v > 0)) return 'A size must be more than 0';
+    // a plain value ends the link (quietly: it was asked for)
+    for (const n of nodes) if (n.links && n.links[key]) { const l = { ...n.links }; delete l[key]; if (Object.keys(l).length) n.links = l; else delete n.links; }
+    if (size) this.setSize(axis, v, uniform); else this.setPosition(axis, v);
+    return '';
   }
 
   /** Linear or circular pattern of the selection. */

@@ -16,6 +16,7 @@ import { Gizmo, formatLength, parseLength } from './view/gizmo.js';
 import { buildVoxels, disposeVoxels } from './view/voxels.js';
 import { Editor } from './editor.js';
 import { Inspector } from './ui/inspector.js';
+import { VariablesCard } from './ui/variables.js';
 import { ContextStrip, stripLabel, stripSep, stripButton, stripProps } from './ui/contextStrip.js';
 import { ShapesPanel } from './ui/shapespanel.js';
 import { Dashboard } from './ui/dashboard.js';
@@ -25,6 +26,7 @@ import { settingsDialog, gridDialog, exportDialog, shortcutsDialog, welcomeDialo
 import { newDoc, serializeDoc, deserializeDoc, uid, walk, countShapes } from './core/doc.js';
 import { initFonts, ensureFont } from './core/fonts.js';
 import { kindName } from './core/shapes.js';
+import { linkLabel } from './core/variables.js';
 import { importFiles, exportModel, IMPORT_FILTERS, extrusionNode, dataUrlToBytes } from './core/io.js';
 import { LaserWorkspace } from './laser/workspace.js';
 import { SlicerWorkspace } from './slicer/workspace.js';
@@ -112,6 +114,7 @@ export class App {
       tb('paste', 'paste', 'Paste (Ctrl+V)', () => this.editor.paste()),
       h('span', { class: 'sep' }),
       tb('outliner', 'list', 'Objects list', () => this.toggleOutliner()),
+      tb('variables', 'fx', 'Variables: named sizes that shapes can follow (type w * 2 in a Size box)', () => this.varCard.toggle()),
       tb('stats', 'stats', 'Size, volume and weight', () => statsDialog(this)),
       tb('showall', 'bulb', 'Show all hidden shapes (Ctrl+Shift+H)', () => this.editor.showAll()),
       h('span', { class: 'sep' }),
@@ -168,6 +171,8 @@ export class App {
 
     this.inspector = new Inspector(this.editor, this.inspectorEl, this);
     if (this.settings.inspectorHidden) this.inspectorEl.style.display = 'none';
+    this.varCard = new VariablesCard(this, this.viewEl);
+    try { if (localStorage.getItem('dabblecad.variables.open')) this.varCard.toggle(true); } catch { /* private mode */ }
     this.shapes = new ShapesPanel(this.editor, this.side, this);
     this.dashboard = new Dashboard(this);
     this.laser = new LaserWorkspace(this, this.laserRoot);
@@ -197,6 +202,17 @@ export class App {
     ed.on('selection', () => { if (ed.tool === 'split') this._syncSplitBanner(); });
     ed.on('editing', () => { this._updateBanner(); this._updateButtons(); });
     ed.on('busy', (on) => this.viewEl.classList.toggle('busy', on));
+    // a linked box that was changed directly (dragged, typed, turned) stops following its formula
+    ed.on('links', ({ broken = [], dropped = [] }) => {
+      const say = (list, why) => {
+        if (!list.length) return;
+        const first = list[0];
+        const what = `${first.name ? first.name + ': ' : ''}${linkLabel(first.key)}`;
+        toast(list.length === 1 ? `${what} ${why}` : `${what} and ${list.length - 1} more ${why.replace(/^is/, 'are')}`, 'info', 5000);
+      };
+      say(broken, `is no longer linked to ${broken[0] ? broken[0].f : ''} (Undo keeps the link)`);
+      say(dropped, `is no longer linked: this design has no variable ${dropped[0] ? dropped[0].names.join(', ') : ''}`);
+    });
     ed.on('contextmenu', (e) => this._contextMenu(e));
     ed.on('note-new', async (pos) => { const text = await noteDialog('', true); if (text) ed.addNote(pos, text); });
     ed.on('note-edit', async (note) => {
@@ -730,6 +746,7 @@ export class App {
     const mode = ed.tool === 'face' ? 'Face' : ed.tool === 'edges' ? 'Edge' : ed.tool === 'corner' ? 'Corner' : 'Object';
     for (const m of ['Object', 'Face', 'Edge', 'Corner']) { this.btn['mode' + m].classList.toggle('active', m === mode); this.btn['mode' + m].setAttribute('aria-pressed', m === mode ? 'true' : 'false'); }
     this.btn.cruise.classList.toggle('active', ed.cruise);
+    if (this.varCard) { this.btn.variables.classList.toggle('active', this.varCard.open); this.btn.variables.setAttribute('aria-pressed', String(this.varCard.open)); }
     this._updateStrip();
   }
 
@@ -750,7 +767,7 @@ export class App {
     const m = movable.length, groups = movable.some((x) => x.type === 'group');
     const nodes = ed.doc.nodes.filter((x) => ed.selection.has(x.id));
     const first = nodes[0];
-    const label = n === 1 && first ? (first.name || (first.type === 'group' ? 'Group' : kindName(first.kind))) : `${n} shapes`;
+    const label = n === 1 && first ? (first.name || kindName(first)) : `${n} shapes`;
     const propsOpen = !this.settings.inspectorHidden;
     const key = `sel:${[...ed.selection].join(',')}|${label}|${m}|${groups}|${propsOpen}|${ed.editing ? 1 : 0}`;
     this.strip.show(key, () => [
