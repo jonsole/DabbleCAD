@@ -2,6 +2,7 @@
 // Top level node matrices are world matrices; child matrices are relative to the group.
 import * as THREE from 'three';
 import { validEdit } from './shapeedit.js';
+import { cleanVariables, cleanLinks, cleanLink } from './variables.js';
 
 let counter = 1;
 export const uid = (prefix = 'n') =>
@@ -38,6 +39,7 @@ export function cloneNode(node, freshIds = false) {
   const out = { ...node, matrix: [...node.matrix] };
   if (freshIds) out.id = uid();
   if (node.params) out.params = { ...node.params };
+  if (node.links) out.links = { ...node.links };   // link objects are replaced, never changed in place
   if (node.children) out.children = node.children.map((c) => cloneNode(c, freshIds));
   return out;
 }
@@ -125,6 +127,7 @@ export function serializeDoc(doc) {
   return JSON.stringify({
     app: 'DabbleCAD', version: 1, name: doc.name, nodes: doc.nodes.map(strip), meshes,
     workplane: doc.workplane, notes: doc.notes || [], laser: doc.laser || null,
+    variables: doc.variables || [],
   });
 }
 
@@ -137,7 +140,12 @@ export function deserializeDoc(text) {
     out.matrix = Array.isArray(node.matrix) && node.matrix.length === 16 ? node.matrix.map(Number) : [...IDENT];
     if (out.edgeRounds !== undefined) {
       const ok = (e) => e && e.sig && [e.sig.m, e.sig.d].every((v) => Array.isArray(v) && v.length === 3 && v.every(isFinite)) && isFinite(e.sig.l) && e.r > 0 && (e.t === undefined || e.t === 'round' || e.t === 'chamfer');
-      out.edgeRounds = Array.isArray(out.edgeRounds) ? out.edgeRounds.filter(ok) : [];
+      out.edgeRounds = Array.isArray(out.edgeRounds) ? out.edgeRounds.filter(ok).map((e) => {
+        if (e.link === undefined) return e;
+        const { link, ...rest } = e;
+        const l = cleanLink(link);
+        return l ? { ...rest, link: l } : rest;
+      }) : [];
       if (!out.edgeRounds.length) delete out.edgeRounds;
     }
     if (out.shapeEdits !== undefined) {
@@ -149,6 +157,7 @@ export function deserializeDoc(text) {
       if (!cache[id]) cache[id] = { id, positions: fromBase64(raw.meshes[id]) };
       out.params = { ...out.params, mesh: cache[id] };
     }
+    if (out.links !== undefined) { out.links = cleanLinks(out.links); if (!out.links) delete out.links; }
     if (node.children) out.children = node.children.map(revive);
     return out;
   };
@@ -158,13 +167,14 @@ export function deserializeDoc(text) {
     workplane: { ...defaultWorkplane(), ...(raw.workplane || {}) },
     notes: Array.isArray(raw.notes) ? raw.notes : [],
     laser: raw.laser || null,
+    variables: cleanVariables(raw.variables),
   };
 }
 
 export const defaultWorkplane = () => ({ width: 200, length: 200, snap: 1, units: 'mm' });
 
 export function newDoc(name) {
-  return { name: name || randomName(), nodes: [], workplane: defaultWorkplane(), notes: [] };
+  return { name: name || randomName(), nodes: [], workplane: defaultWorkplane(), notes: [], variables: [] };
 }
 
 const ADJ = ['Brilliant', 'Fantastic', 'Mighty', 'Tremendous', 'Shiny', 'Grand', 'Daring', 'Epic', 'Stunning', 'Swanky',

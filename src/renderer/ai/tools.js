@@ -10,6 +10,7 @@
 // its footprint (x, y) and its bottom (z).
 
 import * as THREE from 'three';
+import { linksOf } from '../core/variables.js';
 import { CATALOG, CATEGORIES, KINDS, kindName, nodeFromCatalog } from '../core/shapes.js';
 import { getGeometry } from '../core/geometry.js';
 import { checkSchema } from './schema.js';
@@ -33,6 +34,27 @@ function box(ed, nodes) {
   };
 }
 
+/** A shape's values that follow formulas: { 'size.x': 'w * 2', 'param.sides': 'n', 'edge radius': 'r' } or null. */
+function linksView(node) {
+  const list = linksOf(node);
+  if (!list.length) return null;
+  const o = {};
+  for (const { key, link } of list) o[key.startsWith('edge.') ? 'edge radius' : key] = link.f;
+  return o;
+}
+
+/** The variables, one line each ("gap = w / 10 (= 4)"), for the design summary. */
+function variablesSummary(ed) {
+  if (!ed.variables || !ed.variables.length) return null;
+  const solved = ed.solveVariables();
+  return ed.variables.map((v) => {
+    const val = solved.values.get(v.name);
+    const shown = !val ? '?' : v.kind === 'number' ? String(Math.round(val.v * 1e6) / 1e6) : String(out(ed, val.v));
+    const err = solved.errors.get(v.name);
+    return `${v.name} = ${v.expr}${v.expr.trim() !== shown ? ` (= ${shown})` : ''}${v.kind === 'number' ? ' [number]' : ''}${err ? ` [error: ${err}]` : ''}`;
+  });
+}
+
 function nodeInfo(ed, n, { detail = false } = {}) {
   const info = {
     id: n.id,
@@ -43,6 +65,8 @@ function nodeInfo(ed, n, { detail = false } = {}) {
   };
   if (n.locked) info.locked = true;
   if (n.hidden) info.hidden = true;
+  const links = linksView(n);
+  if (links) info.links = links;
   const b = box(ed, [n]);
   if (b) info.bounds = { min: b.min, max: b.max };
   if (detail) {
@@ -141,6 +165,8 @@ export function designSummary(ctx, { limit = 200 } = {}) {
     nodes: nodes.slice(0, limit).map((n) => nodeInfo(ed, n)),
     selection: [...ed.selection],
   };
+  const vars = variablesSummary(ed);
+  if (vars) s.variables = vars;
   if (nodes.length > limit) s.note = `Only the first ${limit} of ${nodes.length} shapes are listed: use list_nodes for the rest.`;
   return s;
 }
@@ -449,4 +475,4 @@ export async function runTool(ctx, name, input, list = TOOLS) {
 }
 
 // shared with the other tool files (moretools.js)
-export const helpers = { nodesFor, focus, box, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes, sizeNodes, factor };
+export const helpers = { nodesFor, focus, box, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes, sizeNodes, factor, linksView };

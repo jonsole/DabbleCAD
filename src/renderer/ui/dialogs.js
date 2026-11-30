@@ -5,6 +5,7 @@ import { platform, isDesktop } from '../platform.js';
 import { EXPORT_FORMATS } from '../core/io.js';
 import { formatLength } from '../view/gizmo.js';
 import { countShapes } from '../core/doc.js';
+import { evalFormula } from '../core/expr.js';
 import { printCheckDialog } from './printdialog.js';
 import * as drive from '../drive.js';
 import { driveAction } from './dashboard.js';
@@ -124,6 +125,15 @@ export async function settingsDialog(app, { section } = {}) {
   };
   themeSeg.append(themeBtn('dark', 'Dark'), themeBtn('light', 'Light'));
 
+  // how much room the interface takes: the space around things, not the text
+  const densitySeg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Density' });
+  const curDensity = s.density === 'compact' || s.density === 'dense' ? s.density : 'comfortable';
+  for (const [id, label] of [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['dense', 'Very compact']]) {
+    const b = button({ label, cls: curDensity === id ? 'active' : '', onClick: () => { app.setDensity(id); [...densitySeg.children].forEach((c) => c.classList.toggle('active', c === b)); } });
+    b.dataset.density = id;
+    densitySeg.append(b);
+  }
+
   const gpuSel = h('select', { class: 'select' },
     h('option', { value: 'auto' }, 'Use GPU when available (recommended)'),
     h('option', { value: 'off' }, 'Software rendering (CPU only)'));
@@ -149,6 +159,7 @@ export async function settingsDialog(app, { section } = {}) {
       row('Laser', 'Draw, set up cuts and engraves, and run a laser.', ws('laser'))),
     h('div', { class: 'set-group' }, h('h4', {}, 'Appearance'),
       row('Theme', `${APP_NAME} starts in dark mode; switch to light any time.`, themeSeg),
+      row('Density', 'How much space there is around buttons, boxes and panels. Text stays the same size.', densitySeg),
       row('Shadows', 'Soft shadows on the workplane.', toggle(s.shadows !== false, (v) => app.patchSettings({ shadows: v }))),
       row('Show edges', 'Draw outline edges on every shape.', toggle(!!s.edges, (v) => app.patchSettings({ edges: v }))),
       row('Dimension labels', 'Show editable sizes next to the selection.', toggle(s.showDims !== false, (v) => app.patchSettings({ showDims: v })))),
@@ -411,17 +422,28 @@ export function patternDialog(app) {
   if (!ed.selection.size) { toast('Select a shape to repeat'); return; }
   const m = modal({ title: 'Pattern', width: 440 });
   const type = h('select', { class: 'select' }, h('option', { value: 'linear' }, 'Linear (rows)'), h('option', { value: 'circular' }, 'Circular (around the workplane origin)'));
-  const num = (value, step = 1) => h('input', { class: 'input', type: 'number', value, step });
+  // every box takes a formula too (gap * 2, n + 1): worked out once, when the pattern is made
+  const num = (value) => h('input', { class: 'input', type: 'text', value: String(value), spellcheck: false, title: 'A number, or a formula with variables (e.g. gap * 2)' });
   const count = num(4), dx = num(25), dy = num(0), dz = num(0), angle = num(360);
   const linear = h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Step X (mm)'), dx), h('label', { class: 'field' }, h('span', {}, 'Step Y (mm)'), dy), h('label', { class: 'field' }, h('span', {}, 'Step Z (mm)'), dz));
   const circular = h('label', { class: 'field', style: { display: 'none' } }, h('span', {}, 'Total angle (degrees)'), angle);
   type.addEventListener('change', () => { linear.style.display = type.value === 'linear' ? '' : 'none'; circular.style.display = type.value === 'circular' ? '' : 'none'; });
   m.body.addEventListener('keydown', (e) => e.stopPropagation());
-  m.body.append(h('label', { class: 'field' }, h('span', {}, 'Type'), type), h('label', { class: 'field' }, h('span', {}, 'Total copies (including the original)'), count), linear, circular,
+  const vars = ed.variables.length ? h('div', { class: 'insp-note' }, `Variables work here (${ed.variables.map((v) => v.name).join(', ')}), worked out now: the copies are not linked to them.`) : null;
+  const read = (input, what, kind) => {
+    const t = input.value.trim();
+    if (!t) return kind === 'length' ? 0 : null;
+    try { return evalFormula(t, ed.solveVariables().values, kind, 'mm'); } catch (e) { throw new Error(`${what}: ${e.message}`); }
+  };
+  m.body.append(h('label', { class: 'field' }, h('span', {}, 'Type'), type), h('label', { class: 'field' }, h('span', {}, 'Total copies (including the original)'), count), linear, circular, vars,
     h('div', { class: 'modal-actions' }, button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }),
       button({ label: 'Create pattern', cls: 'btn-primary', onClick: () => {
-        const n = Math.min(200, Math.max(2, Math.round(parseFloat(count.value) || 2)));
-        ed.pattern({ type: type.value, count: n, dx: parseFloat(dx.value) || 0, dy: parseFloat(dy.value) || 0, dz: parseFloat(dz.value) || 0, angle: parseFloat(angle.value) || 360 });
+        let opts;
+        try {
+          const n = Math.min(200, Math.max(2, Math.round(read(count, 'Copies', 'value') || 2)));
+          opts = { type: type.value, count: n, dx: read(dx, 'Step X', 'length'), dy: read(dy, 'Step Y', 'length'), dz: read(dz, 'Step Z', 'length'), angle: read(angle, 'Angle', 'value') || 360 };
+        } catch (e) { toast(e.message, 'warn', 5000); return; }
+        ed.pattern(opts);
         m.close();
       } })));
 }

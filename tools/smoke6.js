@@ -100,6 +100,163 @@ await shot('s-final');
   check('update-dialog', um.getAttribute('aria-label') === 'Updates' && out.updateText === 'Could not check for updates' && [...um.querySelectorAll('button')].some((b) => b.textContent === 'Try again'), out.updateText);
   um.querySelector('.modal-head .btn').click(); await wait(60);
 }
+// the context strip (ElectroCAD's convention): selection actions float over the view, not on the toolbar
+{
+  const strip = () => app.viewEl.querySelector('.context-strip');
+  const stripBtn = (title) => [...strip().querySelectorAll('button')].find((b) => (b.title || '').startsWith(title));
+  ed.selection.clear(); ed.emit('selection'); await wait(30);
+  check('strip-hidden-empty', strip().hidden === true);
+  check('toolbar-no-selection-actions', !document.querySelector('.toolbar .btn[title^="Delete"]') && !document.querySelector('.toolbar .btn[title^="Group"]'));
+  const a = add('box', -40, 40), b = add('box', -10, 40);
+  ed.selection.clear(); ed.selection.add(a.id); ed.selection.add(b.id); ed.emit('selection'); await wait(30);
+  check('strip-shown', strip().hidden === false && strip().textContent.includes('2 shapes'), strip().textContent);
+  const count = ed.doc.nodes.length;
+  stripBtn('Group:').click(); await wait(400);
+  check('strip-group', ed.doc.nodes.length === count - 1 && ed.selectedNodes()[0]?.type === 'group', ed.doc.nodes.length);
+  check('strip-ungroup-offered', !!stripBtn('Ungroup'));
+  const props = strip().querySelector('.strip-props');
+  props.click(); await wait(30);
+  check('strip-props-hide', app.inspectorEl.style.display === 'none' && !strip().querySelector('.strip-props').classList.contains('active'));
+  strip().querySelector('.strip-props').click(); await wait(30);
+  check('strip-props-show', app.inspectorEl.style.display === '' && strip().querySelector('.strip-props').classList.contains('active'));
+  stripBtn('Delete').click(); await wait(300);
+  check('strip-delete', ed.doc.nodes.length === count - 2 && strip().hidden === true, ed.doc.nodes.length);
+}
+// variables: named sizes, Size / Pos boxes linked to formulas (typed in the real boxes and the card)
+{
+  ed.selection.clear(); ed.emit('selection');
+  const box = add('box', 60, -60);
+  ed.select([box.id]); await wait(60);
+  const vsize = () => { const b = ed.bounds([ed.node(box.id)]); return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => +v.toFixed(3)); };
+  const insp = () => app.inspectorEl;
+  // open Position & size, then find the Size and Pos rows
+  const sec = [...insp().querySelectorAll('details.insp-section')].find((d) => d.querySelector('summary').textContent === 'Position & size');
+  if (sec && !sec.open) { sec.open = true; await wait(30); }
+  const row = (label) => [...insp().querySelectorAll('.xyz')].find((r) => r.firstChild && r.firstChild.textContent === label);
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(80); };
+  // the card: toolbar button, add a variable, rename it, give it a formula
+  app.btn.variables.click(); await wait(60);
+  check('var-card-open', !app.varCard.el.hidden && app.btn.variables.classList.contains('active'));
+  [...app.varCard.el.querySelectorAll('button')].find((b) => b.textContent.includes('New variable')).click(); await wait(60);
+  let names = [...app.varCard.el.querySelectorAll('.var-name')];
+  await typeIn(names[names.length - 1], 'len');
+  let exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  await typeIn(exprs[exprs.length - 1], '35');
+  check('var-made', ed.variables.some((v) => v.name === 'len' && v.expr === '35'), ed.variables);
+  // link the box's Size X by typing a formula in the box
+  ed.select([box.id]); await wait(60);
+  await typeIn(row('Size').querySelector('.ax-x'), 'len + 5');
+  check('var-linked', ed.node(box.id).links && ed.node(box.id).links['size.x'].f === 'len + 5' && vsize()[0] === 40, [ed.node(box.id).links, vsize()]);
+  check('var-box-marked', row('Size').querySelector('.ax-x').classList.contains('linked'));
+  // change the variable in the card: the box follows, as one undo step
+  exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  const lenIn = exprs.find((i) => i.value === '35');
+  await typeIn(lenIn, '55');
+  check('var-follows', vsize()[0] === 60, vsize());
+  ed.undo(); await wait(30);
+  check('var-undo', vsize()[0] === 40 && ed.variables.find((v) => v.name === 'len').expr === '35', [vsize(), ed.variables]);
+  ed.redo(); await wait(30);
+  // a refused formula: the card says why and nothing changes
+  exprs = [...app.varCard.el.querySelectorAll('.var-expr')];
+  await typeIn(exprs.find((i) => i.value === '55'), 'len * 2');
+  check('var-refused', !!app.varCard.el.querySelector('.var-error') && ed.variables.find((v) => v.name === 'len').expr === '55', app.varCard.el.textContent);
+  // a plain number typed in the box ends the link
+  ed.select([box.id]); await wait(60);
+  await typeIn(row('Size').querySelector('.ax-x'), '25');
+  check('var-unlinked', !(ed.node(box.id).links && ed.node(box.id).links['size.x']) && vsize()[0] === 25, [ed.node(box.id).links, vsize()]);
+  // dragging (here: a nudge) a linked position ends that link, with a toast
+  await typeIn(row('Pos').querySelector('.ax-z'), 'len / 11');
+  check('var-pos', Math.abs(ed.bounds([ed.node(box.id)]).min.z - 5) < 1e-6, ed.bounds([ed.node(box.id)]).min.z);
+  ed.nudge(0, 0, 2); await wait(30);
+  check('var-pos-broken', !(ed.node(box.id).links && ed.node(box.id).links['pos.z']) && [...document.querySelectorAll('.toast')].some((t) => /no longer linked to len \/ 11/.test(t.textContent)));
+  await shot('v-variables');
+  // save and open again: variables and links come back
+  await typeIn(row('Size').querySelector('.ax-y'), 'len / 2');
+  const saved = lib.doc.serializeDoc(ed.doc);
+  ed.load(lib.doc.deserializeDoc(saved)); await wait(60);
+  const re = ed.doc.nodes.find((n) => n.links && n.links['size.y']);
+  check('var-reload', ed.variables.some((v) => v.name === 'len' && v.expr === '55') && re && re.links['size.y'].f === 'len / 2', ed.variables);
+  // a file whose variables were lost (an older version saved it): the link ends, the size stays
+  const raw = JSON.parse(saved); delete raw.variables;
+  ed.load(lib.doc.deserializeDoc(JSON.stringify(raw))); await wait(60);
+  const lost = ed.doc.nodes.find((n) => n.id === re.id);
+  const lb = ed.bounds([lost]);
+  check('var-lost', !lost.links && Math.abs((lb.max.y - lb.min.y) - 27.5) < 1e-6 && [...document.querySelectorAll('.toast')].some((t) => /no variable len/.test(t.textContent)), [lost.links, lb.max.y - lb.min.y]);
+  ed.load(lib.doc.newDoc());
+  app.varCard.toggle(false);
+}
+// variables, part 2: shape options, edge radii, the size boxes on the handles, Pattern
+{
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const cyl = add('cylinder', 0, 0), box = add('box', 60, 0);
+  ed.addVariable({ name: 'n', expr: '6', kind: 'number' }); ed.addVariable({ name: 'r', expr: '2' }); ed.addVariable({ name: 'w', expr: '33' });
+  const nId = () => ed.variables.find((v) => v.name === 'n').id, rId = () => ed.variables.find((v) => v.name === 'r').id;
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(150); };
+  // Sides: the number by the slider takes a formula
+  ed.select([cyl.id]); await wait(80);
+  const sidesBox = [...app.inspectorEl.querySelectorAll('.param')].find((p) => p.querySelector('label').textContent === 'Sides').querySelector('.formula-box');
+  await typeIn(sidesBox, 'n * 2');
+  check('v2-param-link', ed.node(cyl.id).params.sides === 12 && ed.node(cyl.id).links['param.sides'].f === 'n * 2', ed.node(cyl.id).params);
+  ed.updateVariable(nId(), { expr: '8' });
+  check('v2-param-follows', ed.node(cyl.id).params.sides === 16, ed.node(cyl.id).params.sides);
+  ed.updateVariable(nId(), { expr: '100' });   // 200 sides is past the slider's end: refused, kept at 16
+  check('v2-param-range', ed.node(cyl.id).params.sides === 16 && (ed.linkProblems || []).some((p) => /above 96/.test(p.message)), ed.linkProblems);
+  ed.updateVariable(nId(), { expr: '5' });
+  ed.setParam('sides', 30, true);          // the slider
+  check('v2-param-slider-unlinks', !(ed.node(cyl.id).links || {})['param.sides'] && [...document.querySelectorAll('.toast')].some((t) => /Sides is no longer linked/.test(t.textContent)));
+  // the radius for all edges
+  ed.select([box.id]); await wait(80);
+  check('v2-round', (await ed.setField('round', 'r / 2')) === '' && ed.node(box.id).round === 1);
+  ed.updateVariable(rId(), { expr: '3' });
+  check('v2-round-follows', ed.node(box.id).round === 1.5, ed.node(box.id).round);
+  // edges rounded with the Edges tool: each keeps its link
+  ed.enterEdgeMode(); await wait(100);
+  ed.edgeMode.picked.clear(); ed.edgeMode.picked.add(0); ed.edgeMode.picked.add(1);
+  await ed.setEdgeField('r');
+  const er = () => (ed.node(box.id).edgeRounds || []);
+  check('v2-edge-link', er().length === 2 && er().every((e) => e.r === 3 && e.link && e.link.f === 'r') && ed.pickedEdgeLink(), er());
+  ed.updateVariable(rId(), { expr: '1.5' });
+  check('v2-edge-follows', er().every((e) => e.r === 1.5), er().map((e) => e.r));
+  ed.updateVariable(rId(), { name: 'rad' });
+  check('v2-edge-rename', er().every((e) => e.link.f === 'rad') && ed.node(box.id).links.round.f === 'rad / 2');
+  const back = lib.doc.deserializeDoc(lib.doc.serializeDoc(ed.doc));
+  check('v2-edge-saved', back.nodes.find((x) => x.id === box.id).edgeRounds.every((e) => e.link && e.link.f === 'rad'));
+  ed.exitEdgeMode(); await wait(50);
+  // the size box on a handle: a formula links it, and the box is marked
+  ed.select([box.id]); await wait(120);
+  app.gizmo._editLabel('y'); await wait(50);
+  const gi = document.querySelector('.gz-input'); gi.value = 'w + 2'; gi.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(300);
+  const bb = ed.bounds([ed.node(box.id)]);
+  check('v2-handle-box', ed.node(box.id).links['size.y'] && Math.abs((bb.max.y - bb.min.y) - 35) < 1e-6 && document.querySelector('.gz-label-y').classList.contains('linked'), [ed.node(box.id).links, bb.max.y - bb.min.y]);
+  // Pattern: formulas worked out once
+  ed.select([cyl.id]); const before = ed.doc.nodes.length;
+  lib.dialogs.patternDialog(app); await wait(100);
+  const pm = document.querySelector('.modal'), pins = pm.querySelectorAll('input.input');
+  pins[0].value = 'n - 2'; pins[1].value = 'w + 2';
+  [...pm.querySelectorAll('button')].find((x) => x.textContent === 'Create pattern').click(); await wait(300);
+  check('v2-pattern', ed.doc.nodes.length - before === 2, ed.doc.nodes.length - before);
+  await shot('v2-variables');
+  ed.load(lib.doc.newDoc());
+}
+// density (Settings → Appearance): less space around things, text the same size
+{
+  const tb = () => document.querySelector('#app > .toolbar').getBoundingClientRect().height;
+  const font = () => getComputedStyle(app.btn.cruise.querySelector('.btn-label') || app.btn.cruise).fontSize;
+  const h0 = tb(), f0 = font();
+  check('density-default', !document.documentElement.dataset.density && getComputedStyle(document.documentElement).getPropertyValue('--d').trim() === '1');
+  document.querySelector('.btn[title="Settings"]').click(); await wait(400);
+  const seg = document.querySelector('.modal .segmented[aria-label="Density"]');
+  check('density-control', !!seg && seg.children.length === 3 && seg.querySelector('.active').dataset.density === 'comfortable');
+  seg.querySelector('[data-density="dense"]').click(); await wait(80);
+  const h1 = tb();
+  check('density-dense', document.documentElement.dataset.density === 'dense' && app.settings.density === 'dense' && h1 < h0 - 4 && font() === f0, [h0, h1, f0, font()]);
+  seg.querySelector('[data-density="compact"]').click(); await wait(80);
+  const h2 = tb();
+  check('density-compact', document.documentElement.dataset.density === 'compact' && h2 < h0 && h2 > h1, [h0, h2, h1]);
+  seg.querySelector('[data-density="comfortable"]').click(); await wait(80);
+  check('density-back', !document.documentElement.dataset.density && app.settings.density === 'comfortable' && Math.abs(tb() - h0) < 0.5);
+  document.querySelector('.modal-head .btn').click(); await wait(60);
+}
 // accessibility basics and the getting-started guide
 {
   const unnamed = [...document.querySelectorAll('button.btn')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label'));

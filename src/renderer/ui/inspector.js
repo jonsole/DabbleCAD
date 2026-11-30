@@ -92,7 +92,7 @@ export class Inspector {
     const ed = this.editor, first = nodes[0];
     const value = first.round || 0;
     const range = h('input', { type: 'range', min: 0, max: 5, step: 0.1, value });
-    const num = h('input', { class: 'input', type: 'number', min: 0, max: 5, step: 0.1, value });
+    const num = this._formulaBox(String(value), { label: 'Radius for all edges', getLink: () => ed.linkOf('round'), apply: (t) => roundTyped(t) });
     const note = h('div', { class: 'insp-note' }, 'Softens every outside edge. Overall size stays the same; holes and gaps get slightly tighter. Complex shapes can take a few seconds.');
     const apply = async (v) => {
       v = Math.min(5, Math.max(0, v));
@@ -105,8 +105,14 @@ export class Inspector {
     };
     range.addEventListener('input', () => { num.value = range.value; });
     range.addEventListener('change', () => { apply(parseFloat(range.value)); range.blur(); });
-    num.addEventListener('change', () => apply(parseFloat(num.value)));
-    num.addEventListener('keydown', (e) => e.stopPropagation());
+    // typed: a number, or a formula (r / 2) that links every edge's radius to a variable
+    async function roundTyped(t) {
+      geoStats.roundSkipped = null;
+      const msg = await ed.setField('round', t);
+      const why = geoStats.roundSkipped;
+      if (!msg && why && (first.round || 0) > 0) toast(why === 'detail' ? 'This shape has too much detail to round' : 'This shape is not a closed solid, so its edges cannot be rounded', 'warn', 4000);
+      return msg;
+    }
     const style = h('select', { class: 'input' }, h('option', { value: 'round' }, 'Round'), h('option', { value: 'bevel' }, 'Bevel'));
     style.value = first.roundStyle === 'bevel' ? 'bevel' : 'round';
     style.addEventListener('change', () => ed._busy(() => ed.patchSelection({ roundStyle: style.value })));
@@ -161,7 +167,11 @@ export class Inspector {
     const style = this.edgeStyle || 'round';
     const value = shaped.length ? shaped[0].r : 0;
     const range = h('input', { type: 'range', min: 0, max: 10, step: 0.1, value: Math.min(10, value) });
-    const num = h('input', { class: 'input', type: 'number', min: 0, max: 50, step: 0.1, value });
+    const num = this._formulaBox(String(value), {
+      label: 'Radius of the picked edges',
+      getLink: () => ed.pickedEdgeLink(),
+      apply: (t) => ed.setEdgeField(t, this.edgeStyle || 'round'),
+    });
     const apply = (v) => {
       v = Math.max(0, v);
       if (!isFinite(v)) return;
@@ -170,8 +180,6 @@ export class Inspector {
     };
     range.addEventListener('input', () => { num.value = range.value; });
     range.addEventListener('change', () => { range.blur(); apply(parseFloat(range.value)); });
-    num.addEventListener('change', () => apply(parseFloat(num.value)));
-    num.addEventListener('keydown', (e) => e.stopPropagation());
     const sel = h('select', { class: 'input' }, h('option', { value: 'round' }, 'Round'), h('option', { value: 'chamfer' }, 'Chamfer'));
     sel.value = style;
     sel.addEventListener('change', () => {
@@ -267,23 +275,45 @@ export class Inspector {
     return d;
   }
 
+  /**
+   * A box that takes a number or a formula, for a value that can be linked to a variable.
+   * `getLink()` gives its link (shown tinted, and as the formula while typed in); `apply(text)`
+   * returns a promise of '' or a message.
+   */
+  _formulaBox(value, { getLink, apply, width = null, label = '' }) {
+    const input = h('input', { class: 'input formula-box', type: 'text', value, spellcheck: false, 'aria-label': label });
+    if (width) input.style.width = width;
+    const mark = () => {
+      const link = getLink();
+      input.classList.toggle('linked', !!link);
+      input.title = link ? `= ${link.f} (linked; type a number to unlink)` : 'A number, or a formula with a variable (e.g. n * 2) to link it';
+    };
+    mark();
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.dataset.cancel = '1'; input.blur(); } });
+    input.addEventListener('focus', () => { delete input.dataset.cancel; const l = getLink(); if (l) input.value = l.f; input.select(); });
+    input.addEventListener('change', async () => {
+      if (input.dataset.cancel) { delete input.dataset.cancel; return; }
+      const msg = await apply(input.value);
+      if (msg) this.app.toast(msg, 'warn', 5000);
+    });
+    input.addEventListener('blur', () => setTimeout(() => { if (input.dataset.cancel) { delete input.dataset.cancel; } if (document.activeElement !== input && input.isConnected) { const l = getLink(); if (l) input.value = value; mark(); } }, 0));
+    input._mark = mark;
+    return input;
+  }
+
   _param(def, node) {
     const ed = this.editor;
     const value = node.params[def.key] ?? def.def;
     if (def.type === 'range') {
       const range = h('input', { type: 'range', min: def.min, max: def.max, step: def.step, value });
-      const num = h('input', { class: 'input', type: 'number', min: def.min, max: def.max, step: def.step, value });
-      const clampV = (v) => Math.min(def.max, Math.max(def.min, v));
+      // the number takes a formula too: n * 2 links the option to n (dragging the slider unlinks it)
+      const num = this._formulaBox(String(value), {
+        label: def.label,
+        getLink: () => ed.linkOf('param.' + def.key),
+        apply: (t) => ed.setField('param.' + def.key, t),
+      });
       range.addEventListener('input', () => { num.value = range.value; ed.setParam(def.key, parseFloat(range.value), false); });
       range.addEventListener('change', () => { ed.setParam(def.key, parseFloat(range.value), true); range.blur(); ed.emit('selection'); });
-      num.addEventListener('change', () => {
-        const v = clampV(parseFloat(num.value));
-        if (!isFinite(v)) return;
-        num.value = v; range.value = v;
-        ed.setParam(def.key, v, true);
-        ed.emit('selection');
-      });
-      num.addEventListener('keydown', (e) => e.stopPropagation());
       return h('div', { class: 'param' }, h('label', {}, def.label), range, num);
     }
     if (def.type === 'text') {
@@ -315,7 +345,11 @@ export class Inspector {
     return h('div', { class: 'param param-wide' }, h('label', {}, def.label), sel);
   }
 
-  _numField(cls, get, set) {
+  /**
+   * A number box. With `key` ('size.x' ... 'pos.z') it takes formulas: a linked box shows its value
+   * with an ƒx mark, and its formula while it is being typed in.
+   */
+  _numField(cls, get, set, key = null) {
     const input = h('input', { class: 'input ' + cls, type: 'text' });
     input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.dataset.cancel = '1'; input.blur(); } });
     input.addEventListener('change', () => {
@@ -323,16 +357,24 @@ export class Inspector {
       set(input.value);
       this.updateNumbers();
     });
-    input.addEventListener('focus', () => { delete input.dataset.cancel; input.select(); });
-    this.numberFields.push({ input, get });
+    input.addEventListener('focus', () => {
+      delete input.dataset.cancel;
+      const link = key && this.editor.linkOf(key);
+      if (link) input.value = link.f;
+      input.select();
+    });
+    input.addEventListener('blur', () => setTimeout(() => this.updateNumbers(), 0));
+    this.numberFields.push({ input, get, key });
     return input;
   }
 
   _transformSection() {
     const ed = this.editor;
     const u = () => ed.units;
-    const pos = (axis) => this._numField('ax-' + axis, (b) => formatLength(b.min[axis], u()), (v) => ed.setPosition(axis, parseLength(v, u())));
-    const size = (axis) => this._numField('ax-' + axis, (b) => formatLength(b.max[axis] - b.min[axis], u()), (v) => ed.setSize(axis, parseLength(v, u()), this.uniform && this.uniform.checked));
+    // a number, plain arithmetic (40/3), or a formula with a variable (w * 2), which links the box
+    const typed = (key) => async (v) => { const msg = await ed.setField(key, v, { uniform: this.uniform && this.uniform.checked }); if (msg) this.app.toast(msg, 'warn', 5000); };
+    const pos = (axis) => this._numField('ax-' + axis, (b) => formatLength(b.min[axis], u()), typed('pos.' + axis), 'pos.' + axis);
+    const size = (axis) => this._numField('ax-' + axis, (b) => formatLength(b.max[axis] - b.min[axis], u()), typed('size.' + axis), 'size.' + axis);
     const rot = (axis) => {
       const input = h('input', { class: 'input ax-' + axis, type: 'text', placeholder: '0°', title: 'Type an angle and press Enter to rotate by it' });
       input.addEventListener('keydown', (e) => {
@@ -349,7 +391,7 @@ export class Inspector {
       h('div', { class: 'xyz' }, h('span', {}, 'Size'), size('x'), size('y'), size('z')),
       h('div', { class: 'xyz' }, h('span', {}, 'Rotate'), rot('x'), rot('y'), rot('z')),
       h('label', { class: 'check' }, this.uniform, 'Scale all axes together'),
-      h('div', { class: 'insp-note' }, `Values in ${unit}, measured on the workplane.`),
+      h('div', { class: 'insp-note' }, `Values in ${unit}, measured on the workplane. Type a formula with a variable (e.g. w * 2) to link a box to it.`),
     ]);
   }
 
@@ -359,7 +401,16 @@ export class Inspector {
     if (!nodes.length) return;
     const b = this.editor.bounds(nodes);
     if (b.isEmpty()) return;
-    for (const f of this.numberFields) if (document.activeElement !== f.input) f.input.value = f.get(b);
+    const ed = this.editor;
+    for (const f of this.numberFields) {
+      const link = f.key ? ed.linkOf(f.key) : null;
+      f.input.classList.toggle('linked', !!link);
+      f.input.title = link ? `${f.key.startsWith('size') ? "The shape's own size" : 'Position'} = ${link.f} (linked; type a number to unlink)` : '';
+      if (document.activeElement === f.input) continue;
+      // a linked size is the shape's own size (the same however it is turned)
+      const v = link ? ed.linkedValue(f.key) : null;
+      f.input.value = v != null ? formatLength(v, ed.units) : f.get(b);
+    }
   }
 
   focusText() {

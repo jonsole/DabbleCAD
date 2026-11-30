@@ -173,11 +173,31 @@ storage instead and are separate from the desktop library.
   kernel, so the result is a closed, printable mesh.
 - Edit the parts of a group without ungrouping: double-click it, change things, press Done.
 - Round or bevel the outside edges of any shape or group.
-- **Modes** (toolbar, next to Undo/Redo, or keys 1 to 4): **Object** for whole shapes;
+- **Modes** (right end of the toolbar, or keys 1 to 4): **Object** for whole shapes;
   **Face** to push or pull a flat face; **Edge** to round, chamfer or move edges;
   **Corner** to move corners. Drag the arrows or type a distance. Moves stay editable
   and work on groups too.
 - Resize, rotate, lift, mirror, align, and type exact dimensions.
+- **Variables:** named sizes like `wall = 3` or `w = 40` (the **ƒx** button on the toolbar). Type a
+  formula with one into a Size or Pos box, such as `w * 2` or `wall + 1`, and the box is linked: change
+  the variable and every linked shape follows. Formulas take `+ - * / ^`, brackets, units (`2 in + 5 mm`)
+  and `sqrt`, `min`, `max`, `round`, `floor`, `ceil`, `sin`, `cos`, `tan`. A linked size is the shape's
+  own size, so it stays right when the shape is turned or grouped. Typing a plain number, or dragging
+  the shape, ends a link (Undo brings it back).
+  Shape options (Sides, Steps, Wall Thickness...), the radius for all edges, the radius of edges
+  rounded with the Edges tool, and the size boxes on the handles take formulas and links too. Pattern's
+  boxes take formulas with variables, worked out when the pattern is made.
+- **Context strip:** what you can do with the selection (copy, delete, group, align, mirror,
+  split, pattern, drop, Properties) floats in a small strip at the top of the view, as in
+  ElectroCAD; the toolbar keeps only what always applies. Drag the strip's grip to move it;
+  double-click the grip to put it back. The Laser and Slicer workspaces work the same way.
+- **Density** (Settings → Appearance): *Comfortable*, *Compact* or *Very compact*: how much space
+  there is around buttons, boxes and panels. Text stays the same size.
+- **Movable toolbars** (as in ElectroCAD): every toolbar has a grip (three small dots at its start). Drag a
+  group of the main toolbar, the Laser tool palette or the context strip by its grip: drop it on an
+  edge of the view to dock it there (it stands up at the left and right edges), into the main
+  toolbar or the Laser tool column, or anywhere to leave it floating. Each toolbar remembers where it
+  was left; double-click its grip to send it home.
 - Workplanes on faces, a ruler, notes, patterns, duplicate-and-repeat, and Cruise.
 - Freehand Scribble shapes with extrusion.
 - **Sketch:** draw rectangles, circles, and polygons with typed sizes and cut-outs,
@@ -194,6 +214,11 @@ storage instead and are separate from the desktop library.
   CuraEngine is AGPL-3.0, so it is not bundled: it is a separate package
   (<https://github.com/jonsole/DabbleCAD-curaengine>) loaded at run time from the address in
   `src/renderer/config.js`, which keeps this repository Apache-2.0.
+- **Emergency stop:** once a printer connection is set up (Klipper/Moonraker, OctoPrint or Duet), a red
+  **Emergency stop** button sits in the Slicer's top bar and at the top of the Monitor card. One click halts
+  the printer (M112): heaters and motors go off and the print is lost, and the printer needs a firmware
+  restart afterwards. If the stop can't reach the printer, the app says so; use the printer's own stop or
+  power switch.
 - **Open in slicer:** send the design straight to your slicer from the Export dialog.
 - A getting-started guide on first launch (reopen it from the **?** button).
 - Blocks and Bricks views.

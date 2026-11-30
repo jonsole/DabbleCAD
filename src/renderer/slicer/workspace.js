@@ -3,6 +3,7 @@
 import './slicer.css';
 import * as THREE from 'three';
 import { h, clear, button, icon, toast, popupMenu } from '../ui/dom.js';
+import { ContextStrip, stripLabel, stripSep, stripButton, stripProps, mainToolbars, replaceToolbars } from '../ui/contextStrip.js';
 import { ViewCube } from '../view/viewcube.js';
 import { addResizer } from '../ui/resizer.js';
 import { makeDraggable } from '../ui/draggable.js';
@@ -17,7 +18,7 @@ import { Profiles, FILAMENT_DENSITY } from './profiles.js';
 import { SettingsPanel } from './settingspanel.js';
 import { PlateModel, fitProblem, arrange } from './model.js';
 import { SlicerScene } from './scene.js';
-import { sendGcode, openStatus } from './printerlink.js';
+import { sendGcode, openStatus, emergencyStop } from './printerlink.js';
 import { NozzleFollower } from './follow.js';
 import { registerSyncFile, registerSyncFolder, syncFileChanged } from '../drive.js';
 import { ModelGizmo } from './modelgizmo.js';
@@ -46,14 +47,50 @@ export class SlicerWorkspace {
       button({ label: 'Model', icon: 'cube', size: 16, title: 'Show the models on the bed', cls: 'active', onClick: () => this.setMode('model') }),
       button({ label: 'Preview', icon: 'eye', size: 16, title: 'Show the sliced G-code layer by layer', cls: 'disabled', onClick: () => this.setMode('preview') }),
       this.monitorBtn = button({ label: 'Monitor', icon: 'stats', size: 16, title: 'Watch the print: the layers done so far in colour, plus the printer status', onClick: () => this.showMonitor(!this.monitoring) }));
+    // always in reach while a printer is set up: one click halts it (no "are you sure?", that costs seconds)
+    this.stopBtn = this._stopButton('sl-estop');
+    this.stopBtn.hidden = true;
+  }
+
+  /** A red Emergency stop button (the top bar has one, the Monitor card another). */
+  _stopButton(cls) {
+    return button({ label: 'Emergency stop', icon: 'stop', size: 16, cls: 'btn-estop ' + cls,
+      title: 'Emergency stop: halt the printer now (M112). Heaters and motors switch off and the print is lost; the printer needs a firmware restart afterwards.',
+      onClick: () => this.emergencyStop() });
+  }
+
+  /** Show the top-bar Emergency stop while the Slicer is open and a printer connection is set up. */
+  _syncStop() {
+    const cfg = this.profiles ? this.profiles.connection() : null;
+    this.stopBtn.hidden = !(this.active && cfg && String(cfg.url || '').trim());
+  }
+
+  /** Halt the printer at once. */
+  async emergencyStop() {
+    const cfg = this.profiles && this.profiles.connection();
+    if (!cfg || !String(cfg.url || '').trim()) { toast('No printer is set up (Printer settings → Printer connection).', 'warn', 5000); return; }
+    if (this._stopping) return;
+    this._stopping = true;
+    const btns = [this.stopBtn, this.monStopBtn].filter(Boolean);
+    for (const b of btns) { b.classList.add('sending'); b.lastChild.textContent = 'Stopping…'; }
+    try {
+      const msg = await emergencyStop(cfg);
+      toast(msg, 'warn', 12000);
+    } catch (err) {
+      toast(`The emergency stop may not have reached the printer: ${err.message || err}. Use the printer's own stop or power switch.`, 'error', 15000);
+    } finally {
+      this._stopping = false;
+      for (const b of btns) { b.classList.remove('sending'); b.lastChild.textContent = 'Emergency stop'; }
+    }
   }
 
   // ------------------------------------------------------------------ lifecycle
   setActive(on) {
     this.active = on;
+    this._syncStop();
     if (!on) return;
     if (!this.ready) this.ready = this._init().catch((err) => { console.error(err); this._showGate(err); return false; });
-    this.ready.then(() => { if (this.scene) { this.scene.resize(); this.scene.requestRender(); } });
+    this.ready.then(() => { this._syncStop(); if (this.scene) { this.scene.resize(); this.scene.requestRender(); } requestAnimationFrame(() => replaceToolbars(this.viewEl)); });
   }
 
   /** Folder URL of the CuraEngine package (a separate AGPL-3.0 download, see config.js). */
@@ -71,6 +108,9 @@ export class SlicerWorkspace {
     this.info = info;
     this._savePending = 0;
     this.profiles = new Profiles(this.store, info, this.app.settings.slicer, (state) => this._persist(state));
+    // a new printer address shows or hides the Emergency stop at once
+    const setConnection = this.profiles.setConnection.bind(this.profiles);
+    this.profiles.setConnection = (cfg) => { setConnection(cfg); this._syncStop(); };
     this.panel = new SettingsPanel({ store: this.store, defs, index, info, profiles: this.profiles });
     // keep the user's printer / filament / process presets in the DabbleCAD folder of their Google Drive
     this.profiles.onPresetsChanged = () => syncFileChanged();
@@ -136,11 +176,10 @@ export class SlicerWorkspace {
       this.addBtns[2] = button({ icon: 'plus', label: 'Import', title: 'Add an STL, OBJ, 3MF or PLY file', onClick: () => this.importFiles() }), h('span', { class: 'sep' }),
       this.undoBtn = button({ icon: 'undo', title: 'Undo (Ctrl+Z)', onClick: () => this.undo() }),
       this.redoBtn = button({ icon: 'redo', title: 'Redo (Ctrl+Y)', onClick: () => this.redo() }), h('span', { class: 'sep' }),
-      this.dupBtn = button({ icon: 'duplicate', title: 'Copy the selected model', onClick: () => this.selected && this.duplicate(this.selected) }),
-      this.delBtn = button({ icon: 'trash', title: 'Remove the selected model (Del)', onClick: () => this.selected && this.removeModel(this.selected) }), h('span', { class: 'sep' }),
       this.arrangeBtn = button({ icon: 'align', title: 'Arrange: space the models out on the bed', onClick: () => this.arrange() }),
-      this.orientBtn = button({ icon: 'orient', title: 'Auto-orient for printing: turn the selected model (or every model if none is selected) to need the least support', onClick: () => this.autoOrient() }),
-      this.resetBtn = button({ icon: 'drop', title: 'Reset the selected model: undo rotation and scaling', onClick: () => this.resetSelected() }));
+      this.orientBtn = button({ icon: 'orient', title: 'Auto-orient for printing: turn the selected model (or every model if none is selected) to need the least support', onClick: () => this.autoOrient() }));
+    // copy, remove and reset act on the selected model: they are on the context strip over the view
+    this.strip = new ContextStrip('Selection actions', 'slicer');
 
     // the 3D view, with the same floating pieces as 3D Design
     this.viewEl = h('div', { class: 'viewport sl-view' });
@@ -169,6 +208,9 @@ export class SlicerWorkspace {
         button({ icon: 'minus', title: 'Zoom out', onClick: () => this.scene.zoomBy(1 / 0.75) }),
         this.projBtn)),
       this.inspectorEl, this.previewPanel, this.banner);
+    // every toolbar can be moved (ElectroCAD #109): the main toolbar is cut into toolbars at its separators
+    this.toolbars = mainToolbars(this.toolbar, { id: 'slicer', label: 'Slicer', host: this.viewEl });
+    this.strip.mount(this.viewEl);
     this.gizmo = new ModelGizmo(this.scene, {
       getModel: () => this.selectedModel,
       active: () => this._editing,
@@ -472,7 +514,7 @@ export class SlicerWorkspace {
     clear(this.inspectorEl);
     const m = this.selectedModel;
     this.fields = {};
-    this.inspectorEl.hidden = !m || this.mode === 'preview' || !!this.monitoring;
+    this.inspectorEl.hidden = !m || this.mode === 'preview' || !!this.monitoring || !!this.app.settings.slicerInspectorHidden;
     if (!m) return;
     const input = (key, step, axis) => {
       const el = h('input', { class: 'input' + (axis ? ' ax-' + axis : ''), type: 'number', step, 'aria-label': key });
@@ -608,7 +650,7 @@ export class SlicerWorkspace {
       }));
     this.monitorEl = h('div', { class: 'inspector sl-inspector sl-monitor' },
       h('div', { class: 'insp-head sl-mon-head' }, h('div', { class: 'insp-title' }, 'Printer'), this.monState, this.monLink),
-      h('div', { class: 'sl-mon-body' }, this.monStyleSeg,
+      h('div', { class: 'sl-mon-body' }, this.monStopBtn = this._stopButton('sl-mon-estop'), this.monStyleSeg,
       this.monFile,
       h('div', { class: 'sl-mon-prog' }, h('div', { class: 'sl-mon-track' }, this.monBar), this.monPct),
       row('Layer', this.monLayer), row('Time left', this.monLeft), row('Elapsed', this.monElapsed),
@@ -830,22 +872,39 @@ export class SlicerWorkspace {
   get _editing() { return this.mode === 'model' && !this.monitoring; }
 
   _syncTools() {
-    if (!this.dupBtn) return;
+    if (!this.strip) return;
     const m = this._editing ? this.selectedModel : null;
     const off = (b, v) => { b.classList.toggle('disabled', !!v); b.setAttribute('aria-disabled', v ? 'true' : 'false'); };
     const hs = this._hist, ed = this._editing, none = this._movable().length === 0;
     for (const b of this.addBtns) off(b, !ed);
     off(this.undoBtn, !ed || !hs || hs.i <= 0);
     off(this.redoBtn, !ed || !hs || hs.i >= hs.stack.length - 1);
-    off(this.dupBtn, !m);
-    off(this.delBtn, !m);
     off(this.arrangeBtn, !ed || none);
     off(this.orientBtn, !ed || none);
-    off(this.resetBtn, !m || m.locked || (m.rx === 0 && m.ry === 0 && m.rz === 0 && m.sx === 100 && m.sy === 100 && m.sz === 100));
+    this._updateStrip(m);
+  }
+
+  /** The context strip over the view: what can be done with the selected model (ElectroCAD's convention). */
+  _updateStrip(m) {
+    if (!m) { this.strip.hide(); return; }
+    const plain = m.rx === 0 && m.ry === 0 && m.rz === 0 && m.sx === 100 && m.sy === 100 && m.sz === 100;
+    const propsOpen = !this.app.settings.slicerInspectorHidden;
+    this.strip.show(`${m.id}|${m.name}|${!!m.locked}|${plain}|${propsOpen}`, () => [
+      stripLabel(m.name || 'Model', 'cube'), stripSep(),
+      stripButton({ icon: 'duplicate', title: 'Copy the selected model', onClick: () => this.duplicate(m.id) }),
+      stripButton({ icon: 'trash', title: 'Remove the selected model (Del)', danger: true, disabled: !!m.locked, onClick: () => this.removeModel(m.id) }),
+      stripSep(),
+      stripButton({ icon: 'orient', title: 'Auto-orient this model for printing: turn it to need the least support', disabled: !!m.locked, onClick: () => this.autoOrient() }),
+      stripButton({ icon: 'drop', title: 'Reset the selected model: undo rotation and scaling', disabled: !!m.locked || plain, onClick: () => this.resetSelected() }),
+      stripButton({ icon: m.locked ? 'lock' : 'unlock', title: m.locked ? 'Unlock' : 'Lock: stop it moving', active: !!m.locked, onClick: () => { m.locked = !m.locked; this._checkpoint(); this._renderModels(); this._renderTransform(); this.scene.requestRender(); } }),
+      stripSep(),
+      stripProps({ open: propsOpen, onToggle: () => { this.app.patchSettings({ slicerInspectorHidden: propsOpen }); this._renderTransform(); this._syncTools(); } }),
+    ]);
   }
 
   _updateBar() {
     this._syncTools();
+    this._syncStop();
     const busy = !!this.controller;
     this.sliceBtn.hidden = busy;
     this.cancelBtn.hidden = !busy;
