@@ -17,7 +17,7 @@ import { buildVoxels, disposeVoxels } from './view/voxels.js';
 import { Editor } from './editor.js';
 import { Inspector } from './ui/inspector.js';
 import { VariablesCard } from './ui/variables.js';
-import { ContextStrip, stripLabel, stripSep, stripButton, stripProps } from './ui/contextStrip.js';
+import { ContextStrip, stripLabel, stripSep, stripButton, stripProps, mainToolbars, replaceToolbars } from './ui/contextStrip.js';
 import { ShapesPanel } from './ui/shapespanel.js';
 import { Dashboard } from './ui/dashboard.js';
 import { scribbleDialog } from './ui/scribble.js';
@@ -165,6 +165,10 @@ export class App {
     this.voxelInfo = h('span', {});
     this.voxelBar = h('div', { class: 'voxel-bar' }, h('span', {}, 'Detail'), this.voxelDetail, this.voxelInfo,
       button({ label: 'Back to 3D design', cls: 'btn-primary', onClick: () => this.setViewMode('design') }));
+    // every toolbar can be moved (ElectroCAD #109): the main toolbar is cut into toolbars at its
+    // separators, each starting where it always was; drag one by its grip onto an edge of the view
+    // to dock it there, into the main toolbar, or anywhere to leave it floating
+    this.toolbars = mainToolbars(toolbar, { id: '3d', label: '3D Design', host: this.viewEl });
     this.strip.mount(this.viewEl);
     this.viewEl.append(this.inspectorEl, this.banner, this.status, this.gridbar, this.voxelBar, h('div', { class: 'busy-pill' }, 'Working…'));
 
@@ -665,7 +669,7 @@ export class App {
     this.laser.setActive(mode === 'laser');
     this.slicer.setActive(slicer);
     if (this.ai) this.ai.sync();
-    if (!laser) this.viewport.resize();
+    if (!laser) { this.viewport.resize(); requestAnimationFrame(() => replaceToolbars(this.viewEl)); }
     if (voxel || laser) { this.editor.setTool('select'); if (!slicer) this.editor.clearSelection(); }  // the Slicer's "Selected" button needs the selection
     this.viewEl.classList.toggle('voxel-mode', voxel);
     this.voxelBar.classList.toggle('open', voxel);
