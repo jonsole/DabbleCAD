@@ -336,7 +336,9 @@ send it to your printer. Turn it on in **Settings → AI connection**.
 
 What an AI app can do: read the design, add and change shapes and holes, group, align,
 move faces, edges and corners, take screenshots to check its work, open, save and export
-designs, undo and redo (each tool call is one undo step); and in the slicer, read and change
+designs, undo and redo (each tool call is one undo step); use the design's **variables**
+(create, change, rename and delete them, and link an object's size, position or parameters to a
+formula, in mm); and in the slicer, read and change
 any of the ~600 settings, choose and save presets, put objects on the plate, arrange them,
 slice (with print time and filament), and send the G-code to the printer set up in the
 Printer preset, or check on a print.
