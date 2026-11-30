@@ -9,6 +9,7 @@ import { getGeometry, nodeEdgeData, edgeRoundIndex, nodeShapeEdits, stats as geo
 import { exportModel } from '../core/io.js';
 import { platform } from '../platform.js';
 import { linksOut, variablesOut } from './vartools.js';
+import { dimsNow, wallsBefore, keepWalls } from '../core/variables.js';
 
 const DEG = Math.PI / 180;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -61,6 +62,9 @@ function describe(ed, n, { full = false } = {}) {
     rotation: rotationOf(n),
   };
   if (n.type === 'shape') out.params = paramsOut(n);
+  // real dimensions in mm (a cylinder's diameter, radius, circumference...; null: stretched into an oval)
+  const dims = n.type === 'shape' ? dimsNow(n) : {};
+  if (Object.keys(dims).length) out.dimensions = Object.fromEntries(Object.entries(dims).map(([k, v]) => [k, v == null ? null : r2(v)]));
   if (n.edgeRounds && n.edgeRounds.length) out.edges = { rounded: n.edgeRounds.filter((e) => e.t !== 'chamfer').length, chamfered: n.edgeRounds.filter((e) => e.t === 'chamfer').length };
   if (n.round > 0) out.edges = { ...(out.edges || {}), all_edges_radius: n.round };
   if (n.shapeEdits && n.shapeEdits.length) out.moves = n.shapeEdits.length;
@@ -108,7 +112,7 @@ function checkParams(kind, params = {}) {
 }
 
 /** Set a node's size, rotation and position (world bounding box), in that order. */
-function place(ed, n, { size, rotation, position, move_by, rotate_by }, { fresh = false } = {}) {
+function place(ed, n, { size, rotation, position, move_by, rotate_by, params }, { fresh = false } = {}) {
   if (rotation) {
     if (!Array.isArray(rotation) || rotation.length !== 3) throw new ToolError('invalid_args', 'rotation is [x, y, z] in degrees');
     const c = worldBox(ed, n).getCenter(new THREE.Vector3());
@@ -126,7 +130,11 @@ function place(ed, n, { size, rotation, position, move_by, rotate_by }, { fresh 
     if (!Array.isArray(size) || size.length !== 3 || size.some((s) => !(s > 0))) throw new ToolError('invalid_args', 'size is [x, y, z] in mm, each above 0');
     const b = worldBox(ed, n), s = b.getSize(new THREE.Vector3());
     const f = AXES.map((a, i) => (s[a] > 1e-6 ? size[i] / s[a] : 1));
+    const walls = wallsBefore([n]);   // walls, bevels and corners keep their mm sizes
     applyWorld(n, about(b.min, new THREE.Matrix4().makeScale(f[0], f[1], f[2])));
+    keepWalls([n], walls);
+    const was = walls.get(n);   // settings given along with the size stay as given
+    if (params && was) for (const k of Object.keys(params)) if (k in was.params) n.params[k] = was.params[k];
   }
   if (position) {
     if (!Array.isArray(position) || position.length !== 3) throw new ToolError('invalid_args', 'position is [x, y, z]: the corner of the bounding box nearest the origin, in mm');

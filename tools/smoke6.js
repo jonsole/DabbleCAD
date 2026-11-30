@@ -41,15 +41,20 @@ fire(vp.canvas, 'pointerdown', s0); fire(vp.canvas, 'pointermove', scr(-70, 0, 6
 const bbBall = ed.bounds([ball]); out.cruiseZ = +bbBall.min.z.toFixed(2); check('cruise', Math.abs(bbBall.min.z - 20) < 0.5, out.cruiseZ);
 key('c');
 
-// click-to-place through the shape panel + keyboard commands
+// click-to-place through the shape panel + keyboard commands. Nothing selected first, so no
+// inspector covers the spot clicked (a small window, e.g. Windows CI at 1008 x 681, has little room)
+ed.select([]); await wait(30);
 const tile = [...document.querySelectorAll('.shape-tile')].find((t) => t.textContent === 'Pyramid');
 fire(tile, 'pointerdown', { clientX: 10, clientY: 10 }); window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 10, clientY: 10 }));
 check('placing', !!ed.placing && ed.tool === 'place', ed.tool);
 const target = scr(60, -60, 0);
+// what is under the click (reported if placing goes wrong: something over the view takes the click)
+const under = () => { const el = document.elementFromPoint(target.clientX, target.clientY); const ir = app.inspectorEl.getBoundingClientRect(); return { at: [Math.round(target.clientX), Math.round(target.clientY)], hit: el ? `${el.tagName}.${el.className}` : null, path: el ? [...(function* p(e) { while (e && e !== document.body) { yield e.className || e.tagName; e = e.parentElement; } })(el)].slice(0, 4) : null, inspector: [Math.round(ir.left), Math.round(ir.top), Math.round(ir.right), Math.round(ir.bottom)], win: [innerWidth, innerHeight], dpr: devicePixelRatio }; };
+const underBefore = under();
 window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, ...target }));
 vp.canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, ...target }));
 const pyr = ed.selectedNodes()[0]; const pb = pyr ? ed.bounds([pyr]) : null;
-check('click-place', pyr && pyr.kind === 'pyramid' && Math.abs((pb.min.x + pb.max.x) / 2 - 60) <= 1 && Math.abs((pb.min.y + pb.max.y) / 2 + 60) <= 1, pb && [pb.min.x, pb.min.y]);
+check('click-place', pyr && pyr.kind === 'pyramid' && Math.abs((pb.min.x + pb.max.x) / 2 - 60) <= 1 && Math.abs((pb.min.y + pb.max.y) / 2 + 60) <= 1, { min: pb && [pb.min.x, pb.min.y], under: underBefore });
 key('ArrowRight'); key('ArrowUp', { shiftKey: true }); key('ArrowUp', { ctrlKey: true });
 const pb2 = ed.bounds([pyr]); check('arrow-keys', Math.abs(pb2.min.x - pb.min.x - 1) < 1e-6 && Math.abs(pb2.min.y - pb.min.y - 10) < 1e-6 && Math.abs(pb2.min.z - 1) < 1e-6, [pb2.min.x - pb.min.x, pb2.min.y - pb.min.y, pb2.min.z]);
 key('d'); check('key-drop', Math.abs(ed.bounds([pyr]).min.z) < 1e-9);
@@ -256,6 +261,88 @@ await shot('s-final');
   seg.querySelector('[data-density="comfortable"]').click(); await wait(80);
   check('density-back', !document.documentElement.dataset.density && app.settings.density === 'comfortable' && Math.abs(tb() - h0) < 0.5);
   document.querySelector('.modal-head .btn').click(); await wait(60);
+}
+// real dimensions of the basic shapes, in mm (Dimensions section): typed, linked, refused
+{
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const typeIn = async (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new Event('change')); input.blur(); await wait(150); };
+  const dimBox = (label) => { const row = [...app.inspectorEl.querySelectorAll('.param')].find((p) => p.querySelector('label') && p.querySelector('label').textContent === label); return row && row.querySelector('.dim-box'); };
+  const own = (n) => { const b = ed.bounds([ed.node(n.id)], true); return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => +v.toFixed(3)); };
+  const cyl = add('cylinder', 0, 0);
+  ed.select([cyl.id]); await wait(100);
+  { // closed at first in a short window, open in a tall one
+    const sec = [...app.inspectorEl.querySelectorAll('details.insp-section')].find((d) => d.querySelector('summary').textContent === 'Dimensions');
+    check('dims-open-by-height', sec && sec.open === (window.innerHeight >= 800), [window.innerHeight, sec && sec.open]);
+    out.dimsOpen = [window.innerHeight, sec && sec.open];
+  }
+  check('dims-section', !!dimBox('Diameter') && !!dimBox('Radius') && !!dimBox('Circumference') && !!dimBox('Height') && dimBox('Diameter').value === '20' && dimBox('Circumference').value === '62.83', dimBox('Circumference') && dimBox('Circumference').value);
+  await typeIn(dimBox('Diameter'), '30');
+  check('dims-diameter', JSON.stringify(own(cyl)) === '[30,30,20]' && dimBox('Radius').value === '15', own(cyl));
+  await typeIn(dimBox('Circumference'), '100');
+  check('dims-circumference', Math.abs(own(cyl)[0] - 100 / Math.PI) < 1e-3, own(cyl));
+  // linked to a variable
+  ed.addVariable({ name: 'r', expr: '12' });
+  await typeIn(dimBox('Radius'), 'r');
+  check('dims-linked', JSON.stringify(own(cyl)) === '[24,24,20]' && dimBox('Radius').classList.contains('linked') && ed.node(cyl.id).links['dim.radius'].f === 'r', [own(cyl), ed.node(cyl.id).links]);
+  ed.updateVariable(ed.variables.find((v) => v.name === 'r').id, { expr: '8' });
+  check('dims-follows', JSON.stringify(own(cyl)) === '[16,16,20]', own(cyl));
+  // stretched into an oval: no single diameter, and the link ends
+  ed.select([cyl.id]); ed.setSize('x', 40); await wait(100);
+  check('dims-oval', dimBox('Diameter').value === '—' && !(ed.node(cyl.id).links || {})['dim.radius'] && [...document.querySelectorAll('.toast')].some((t) => /Radius is no longer linked/.test(t.textContent)), dimBox('Diameter').value);
+  // a tube: the wall in mm, kept when the outside changes; template settings not shown twice
+  const tube = add('tube', 60, 0);
+  ed.select([tube.id]); await wait(100);
+  // it starts 20 across with a 2.5 mm wall; a new outside keeps the wall 2.5 mm thick
+  await typeIn(dimBox('Outer diameter'), '40');
+  check('dims-tube-wall-kept', dimBox('Wall thickness').value === '2.5' && dimBox('Inner diameter').value === '35', [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  await typeIn(dimBox('Wall thickness'), '5');
+  check('dims-tube-wall-mm', dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '30' && Math.abs(own(tube)[0] - 40) < 1e-6, [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  await typeIn(dimBox('Outer diameter'), '60');
+  check('dims-tube-outer', dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '50', [dimBox('Wall thickness').value, dimBox('Inner diameter').value]);
+  const labels = [...app.inspectorEl.querySelectorAll('.param label')].map((l) => l.textContent);
+  check('dims-no-template-settings', !labels.includes('Wall Thickness') && labels.includes('Sides'), labels);
+  const before = dimBox('Wall thickness').value;
+  await typeIn(dimBox('Wall thickness'), '40');
+  check('dims-refused', dimBox('Wall thickness').value === before && [...document.querySelectorAll('.toast')].some((t) => /Wall thickness can't be above/.test(t.textContent)), [before, dimBox('Wall thickness').value, [...document.querySelectorAll('.toast')].map((t) => t.textContent)]);
+  // resizing keeps the wall in mm: by a Size box, by the handles (the same path), in a group; undo puts it back
+  ed.select([tube.id]); ed.setSize('x', 120, true); await wait(100);
+  check('dims-resize-keeps-wall', dimBox('Outer diameter').value === '120' && dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '110', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  {
+    const M = ed.frame.constructor, nodes = [ed.node(tube.id)], start = ed.startMatrices(nodes), b = ed.bounds(nodes);
+    const half = new M().makeTranslation(b.min.x, b.min.y, b.min.z).multiply(new M().makeScale(0.5, 0.5, 0.5)).multiply(new M().makeTranslation(-b.min.x, -b.min.y, -b.min.z));
+    ed.applyLocal(nodes, start, half); await wait(20);
+    ed.applyLocal(nodes, start, half);   // applied twice in a drag: from the start each time
+    ed.sync(); ed.commit(); ed.emit('selection'); await wait(100);
+  }
+  check('dims-drag-keeps-wall', dimBox('Outer diameter').value === '60' && dimBox('Wall thickness').value === '5', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  ed.undo(); ed.select([tube.id]); await wait(100);
+  check('dims-resize-undo', dimBox('Outer diameter').value === '120' && dimBox('Wall thickness').value === '5', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  ed.undo(); ed.select([tube.id]); await wait(100);
+  check('dims-resize-undo2', dimBox('Outer diameter').value === '60' && dimBox('Wall thickness').value === '5');
+  // a box's corner radius stays put when the box grows
+  {
+    const bx = add('box', 0, 60);
+    ed.select([bx.id]); await wait(80);
+    await typeIn(dimBox('Corner radius'), '2');
+    ed.setSize('z', 80); ed.setSize('x', 70); await wait(100);
+    check('dims-corner-kept', dimBox('Corner radius').value === '2' && dimBox('Height').value === '80', [dimBox('Corner radius').value, dimBox('Height').value]);
+    ed.deleteSelection(); await wait(60);
+  }
+  // a cone: base and top on their own
+  const cone = add('cone', -60, 0);
+  ed.select([cone.id]); await wait(100);
+  await typeIn(dimBox('Top diameter'), '10');
+  check('dims-cone', dimBox('Top diameter').value === '10' && dimBox('Base diameter').value === '20', [dimBox('Top diameter').value, dimBox('Base diameter').value]);
+  // saved and opened again, a dimension link comes back
+  ed.select([tube.id]); await wait(60);
+  ed.addVariable({ name: 'od', expr: '44' });
+  await typeIn(dimBox('Outer diameter'), 'od');
+  const back = lib.doc.deserializeDoc(lib.doc.serializeDoc(ed.doc));
+  ed.load(back); await wait(80);
+  const t2 = ed.doc.nodes.find((n) => n.id === tube.id);
+  check('dims-saved', t2.links && t2.links['dim.outer'].f === 'od' && Math.abs(own(t2)[0] - 44) < 1e-6, t2.links);
+  await shot('w-dimensions');
+  ed.load(lib.doc.newDoc());
 }
 // accessibility basics and the getting-started guide
 {

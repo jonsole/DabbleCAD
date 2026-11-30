@@ -6,11 +6,12 @@
 import { ToolError } from './errors.js';
 import { linksOf } from '../core/variables.js';
 import { kindName } from '../core/shapes.js';
+import { dimLabel } from '../core/dimensions.js';
 
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
-const FIELD = 'size.x, size.y, size.z (the object\'s own size, whichever way it is turned), pos.x, pos.y, pos.z (the corner of its box nearest the origin), param.<name> (a shape parameter, e.g. param.sides; see list_shape_kinds) or round (the radius for all edges)';
-const isField = (f) => /^(size|pos)\.[xyz]$/.test(f) || f === 'round' || /^param\.[A-Za-z0-9_]+$/.test(f);
+const FIELD = 'size.x, size.y, size.z (the object\'s own size, whichever way it is turned), pos.x, pos.y, pos.z (the corner of its box nearest the origin), param.<name> (a shape parameter, e.g. param.sides; see list_shape_kinds), dim.<name> (a shape\'s real dimension in mm, e.g. dim.diameter, dim.radius, dim.circumference, dim.height, dim.wall; see its dimensions), or round (the radius for all edges)';
+const isField = (f) => /^(size|pos)\.[xyz]$/.test(f) || f === 'round' || /^param\.[A-Za-z0-9_]+$/.test(f) || /^dim\.[a-z_]+$/.test(f);
 
 /** An object's links: { 'size.x': 'w * 2', 'param.sides': 'n', 'edge radius': 'r' } (undefined when none). */
 export function linksOut(n) {
@@ -119,6 +120,7 @@ export function variableTools() {
           if (n.type !== 'shape') throw new ToolError('invalid_args', 'A group has no shape parameters: link the shapes inside, or a size.');
           if (!ed.paramDef(n, a.field.slice(6))) throw new ToolError('invalid_args', `A ${kindName(n)} has no number parameter "${a.field.slice(6)}". Call get_object to see its parameters.`);
         }
+        if (a.field.startsWith('dim.') && (n.type !== 'shape' || !dimLabel(n.kind, a.field.slice(4)))) throw new ToolError('invalid_args', `A ${kindName(n)} has no dimension "${a.field.slice(4)}". Call get_object to see its dimensions.`);
         const msg = await withSelected(ed, n, () => ed.setField(a.field, a.formula, { unit: 'mm' }));
         if (msg) throw new ToolError(/below|above|more than/.test(msg) ? 'out_of_range' : 'invalid_args', msg);
         return { text: `${a.field} = ${a.formula}`, data: { id: n.id, links: linksOut(n) || {} } };

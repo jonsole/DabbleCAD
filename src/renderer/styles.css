@@ -743,3 +743,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .var-foot .insp-note { padding: 0; }
 .param .input.formula-box.linked, .gz-label.linked { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .gz-label.linked { border-color: var(--accent); }
+/* a shape's real dimensions (Dimensions section): numbers or formulas, tinted when linked */
+.param .input.dim-box { height: calc(26px * var(--dh)); text-align: right; padding: 0 calc(6px * var(--d)); }
+.param .input.dim-box.linked { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.param.dim-row { grid-template-columns: 1fr 96px; margin: calc(4px * var(--d)) 0; }
+.param.dim-row label { grid-column: auto; }
