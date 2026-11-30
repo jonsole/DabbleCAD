@@ -11,7 +11,7 @@ import { h, button, icon, popupMenu } from './dom.js';
 
 /**
  * A toolbar (#109): every toolbar in the app is one of these, so they all look and behave alike.
- * Its element is `.tool-strip`: the grip (drawn the same everywhere: three bars at the leading
+ * Its element is `.tool-strip`: the grip (drawn the same everywhere: three sunken dots at the leading
  * end, across the top when it stands vertically) and a body of items. It can be docked (the main
  * toolbar, the tool column, a canvas edge) or float, wherever the user drags it; where it is is
  * remembered under `place`. How it looks there (flat in a bar, a panel over the canvas, vertical

@@ -1,4 +1,4 @@
-// Movable toolbars (ported from ElectroCAD #109): every toolbar has a grip; dragged by it, a
+// Movable toolbars (ported from ElectroCAD #109): every toolbar has a grip (three dots); dragged by it, a
 // toolbar docks at an edge of the canvas, in the main toolbar or the tool column, or floats. Its
 // place is remembered, and a double-click on the grip sends it home.
 const app = window.dabble;
