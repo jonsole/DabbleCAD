@@ -66,6 +66,19 @@ await home(cs);
 check('3d-context-home', dockOfEl(cs) === 'top');
 ed.deleteSelection();
 
+// ---- the same in Very compact: smaller grips and docks still catch a drag
+app.setDensity('dense'); await wait(150);
+{
+  const v2 = app.viewEl.getBoundingClientRect();
+  const g = undo.querySelector(':scope > .strip-grip').getBoundingClientRect();
+  check('dense-grip', g.width >= 5 && g.height >= 16, [g.width, g.height]);
+  await drag(undo, v2.left + v2.width / 2, v2.bottom - 6);
+  check('dense-bottom', dockOfEl(undo) === 'bottom');
+  await home(undo);
+  check('dense-home', dockOfEl(undo) === 'bar' && bar3d.querySelector('.dock-bar').firstElementChild === undo);
+}
+app.setDensity('comfortable'); await wait(150);
+
 // ---- Laser: the main toolbar and the tool palette
 app.setViewMode('laser'); await wait(300);
 const ws = app.laser;

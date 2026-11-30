@@ -191,6 +191,8 @@ storage instead and are separate from the desktop library.
   split, pattern, drop, Properties) floats in a small strip at the top of the view, as in
   ElectroCAD; the toolbar keeps only what always applies. Drag the strip's grip to move it;
   double-click the grip to put it back. The Laser and Slicer workspaces work the same way.
+- **Density** (Settings → Appearance): *Comfortable*, *Compact* or *Very compact*: how much space
+  there is around buttons, boxes and panels. Text stays the same size.
 - **Movable toolbars** (as in ElectroCAD): every toolbar has a grip (three small dots at its start). Drag a
   group of the main toolbar, the Laser tool palette or the context strip by its grip: drop it on an
   edge of the view to dock it there (it stands up at the left and right edges), into the main
