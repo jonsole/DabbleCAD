@@ -6,6 +6,7 @@
 // model can act on. Each call that changes the design is one undo step.
 import { designTools } from './designtools.js';
 import { slicerTools } from './slicertools.js';
+import { variableTools } from './vartools.js';
 import { APP_NAME } from '../brand.js';
 import { ToolError } from './errors.js';
 
@@ -73,7 +74,7 @@ export class McpTools {
   constructor(app) {
     this.app = app;
     this.tools = new Map();
-    for (const t of [...designTools(), ...slicerTools()]) this.tools.set(t.name, t);
+    for (const t of [...designTools(), ...variableTools(), ...slicerTools()]) this.tools.set(t.name, t);
     this.busy = 0;
     this.listeners = new Set();
   }

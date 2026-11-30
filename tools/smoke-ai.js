@@ -216,6 +216,55 @@ ok('no printer or laser control tools', out.deviceTools.length === 0);
   check('vars: undo brings it back', ed.variables.some((v) => v.name === 'width') && ed.node(id).links['size.x'].f === 'width * 2');
 }
 
+// ---- variables over MCP: the same commands, in mm, one undo step a call, the selection left alone
+{
+  const lib = window.dabbleLib, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  app.setViewMode('design');
+  const ed = app.editor;
+  const mcp = (name, args) => app.mcp.tools.call(name, args);
+  const text = (r) => r.content.map((c) => c.text || '').join(' ');
+  const data = (r) => r.structuredContent || JSON.parse(r.content[r.content.length - 1].text);
+  ed.load(lib.doc.newDoc()); await wait(60);
+  ed.setWorkplane({ units: 'in' });          // MCP stays in mm even when the design shows inches
+  const a = data(await mcp('add_shape', { kind: 'box', size: [20, 20, 20] }));
+  const id = (a.objects ? a.objects[0] : a).id;
+  const other = data(await mcp('add_shape', { kind: 'cylinder', size: [10, 10, 10], position: [40, 0, 0] }));
+  const otherId = (other.objects ? other.objects[0] : other).id;
+  ed.select([otherId]);
+  const steps0 = ed.history.index;
+  const sv = await mcp('set_variable', { name: 'w', formula: '30' });
+  check('mcp-vars: create', !sv.isError && data(sv).value_mm === 30 && data(sv).formula_unit === 'mm' && ed.history.index === steps0 + 1, text(sv));
+  const lk = await mcp('link_value', { id, field: 'size.x', formula: 'w + 10' });
+  const b = ed.bounds([ed.node(id)], true);
+  check('mcp-vars: link in mm', !lk.isError && Math.abs((b.max.x - b.min.x) - 40) < 1e-6 && data(lk).links['size.x'] === 'w + 10', [text(lk), b.max.x - b.min.x]);
+  check('mcp-vars: selection kept', ed.selection.size === 1 && ed.selection.has(otherId), [...ed.selection]);
+  await mcp('set_variable', { name: 'w', formula: '50' });
+  const b2 = ed.bounds([ed.node(id)], true);
+  check('mcp-vars: follows', Math.abs((b2.max.x - b2.min.x) - 60) < 1e-6, b2.max.x - b2.min.x);
+  const gd = data(await mcp('get_design', {}));
+  check('mcp-vars: in get_design', gd.variables && gd.variables[0].name === 'w' && gd.objects.find((o) => o.id === id).links['size.x'] === 'w + 10', gd.variables);
+  const bad = await mcp('set_variable', { name: 'w', formula: 'w * 2' });
+  check('mcp-vars: loop refused', bad.isError && /depends on itself/.test(text(bad)), text(bad));
+  const badf = await mcp('link_value', { id, field: 'colour', formula: 'w' });
+  check('mcp-vars: field refused', badf.isError && /invalid_args/.test(text(badf)));
+  await mcp('set_variable', { name: 'n', formula: '6', kind: 'number' });
+  const pr = await mcp('link_value', { id: otherId, field: 'param.sides', formula: 'n * 100' });
+  check('mcp-vars: range refused', pr.isError && /out_of_range/.test(text(pr)), text(pr));
+  const ok = await mcp('link_value', { id: otherId, field: 'param.sides', formula: 'n * 2' });
+  check('mcp-vars: parameter linked', !ok.isError && ed.node(otherId).params.sides === 12, text(ok));
+  const rn = await mcp('set_variable', { name: 'w', new_name: 'width' });
+  check('mcp-vars: rename', !rn.isError && ed.node(id).links['size.x'].f === 'width + 10');
+  const ul = await mcp('unlink_value', { id: otherId, field: 'param.sides' });
+  check('mcp-vars: unlink', !ul.isError && !ed.node(otherId).links && ed.node(otherId).params.sides === 12);
+  const del = await mcp('delete_variable', { name: 'width' });
+  check('mcp-vars: delete keeps values', !del.isError && !ed.node(id).links && Math.abs((ed.bounds([ed.node(id)], true).max.x - ed.bounds([ed.node(id)], true).min.x) - 60) < 1e-6, text(del));
+  ed.undo();
+  check('mcp-vars: one undo step', ed.variables.some((v) => v.name === 'width') && ed.node(id).links['size.x'].f === 'width + 10');
+  const listed = (await app.mcp.tools.handle('tools/list', {})).tools.map((t) => t.name);
+  check('mcp-vars: listed', ['list_variables', 'set_variable', 'delete_variable', 'link_value', 'unlink_value'].every((x) => listed.includes(x)), listed.length);
+  ed.load(lib.doc.newDoc());
+}
+
 // ---- web tools: a paused search is sent back, chips and sources are shown
 {
   const s = app.ai.session;

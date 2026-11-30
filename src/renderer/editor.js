@@ -1683,10 +1683,11 @@ export class Editor extends Emitter {
   /**
    * A field typed in: a Size or Pos box ('size.x' ... 'pos.z'), a shape option ('param.sides'...),
    * or the all-edges radius ('round'). A formula naming a variable links the field (one shape
-   * selected); a number or plain arithmetic just sets it, and ends any link.
+   * selected); a number or plain arithmetic just sets it, and ends any link. `unit`: what plain
+   * numbers in the formula are in (the design's units unless said; MCP says mm).
    * Returns '' or a message saying why it was not taken.
    */
-  async setField(key, text, { uniform = false } = {}) {
+  async setField(key, text, { uniform = false, unit = this.units } = {}) {
     text = normalizeExpr(text);
     if (!text) return '';
     const isLen = key.startsWith('size') || key.startsWith('pos');
@@ -1698,14 +1699,14 @@ export class Editor extends Emitter {
     const values = linked ? this.solveVariables().values : new Map();
     let v;
     try {
-      v = evalFormula(text, values, kind, this.units);
+      v = evalFormula(text, values, kind, unit);
       if (key.startsWith('param.')) v = V.fitParam(this.paramDef(nodes[0], key.slice(6)), v);
     } catch (e) { return e instanceof ExprError ? e.message : String(e.message || e); }
     if (key.startsWith('size') && !(v > 0)) return 'A size must be more than 0';
     if (key === 'round' && (v < 0 || v > 5)) return 'The radius for all edges is between 0 and 5 mm';
     if (linked) {
       const node = nodes[0];
-      node.links = { ...(node.links || {}), [key]: { f: text, unit: this.units } };
+      node.links = { ...(node.links || {}), [key]: { f: text, unit } };
       await this._busy(() => { this._relink(); this.sync(); });
       this.commit(`${this.linkName(key, node)} = ${text}`);
       this.emit('selection');

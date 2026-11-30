@@ -8,6 +8,7 @@ import { KINDS, CATALOG, CATEGORIES, defaultParams, kindName } from '../core/sha
 import { getGeometry, nodeEdgeData, edgeRoundIndex, nodeShapeEdits, stats as geoStats } from '../core/geometry.js';
 import { exportModel } from '../core/io.js';
 import { platform } from '../platform.js';
+import { linksOut, variablesOut } from './vartools.js';
 
 const DEG = Math.PI / 180;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -63,6 +64,8 @@ function describe(ed, n, { full = false } = {}) {
   if (n.edgeRounds && n.edgeRounds.length) out.edges = { rounded: n.edgeRounds.filter((e) => e.t !== 'chamfer').length, chamfered: n.edgeRounds.filter((e) => e.t === 'chamfer').length };
   if (n.round > 0) out.edges = { ...(out.edges || {}), all_edges_radius: n.round };
   if (n.shapeEdits && n.shapeEdits.length) out.moves = n.shapeEdits.length;
+  const links = linksOut(n);
+  if (links) out.links = links;   // values that follow a formula (see list_variables)
   if (n.type === 'group') {
     out.children = full ? n.children.map((c) => ({ id: c.id, name: c.name || kindName(c), kind: c.type === 'group' ? c.mode : c.kind, solid: !c.hole })) : n.children.map((c) => c.id);
     out.multicolor = !!n.multicolor;
@@ -222,7 +225,7 @@ export function designTools() {
     },
     {
       name: 'get_design', title: 'Get the design', readOnly: true,
-      description: 'Every top-level object: id, name, kind, solid or hole, colour, size, position (the bounding-box corner nearest the origin), rotation, shape parameters, and group children ids. Also the workplane size.',
+      description: 'Every top-level object: id, name, kind, solid or hole, colour, size, position (the bounding-box corner nearest the origin), rotation, shape parameters, group children ids, and the values that follow a formula (links). Also the workplane size and the design\'s variables.',
       inputSchema: obj({ include_hidden: { type: 'boolean', description: 'Include hidden objects (default true)' } }),
       run: (a, { editor }) => {
         const nodes = editor.doc.nodes.filter((n) => a.include_hidden !== false || !n.hidden);
@@ -233,6 +236,7 @@ export function designTools() {
           overall_size: all.isEmpty() ? [0, 0, 0] : v3(all.getSize(new THREE.Vector3())),
           objects: nodes.map((n) => describe(editor, n)),
           notes: editor.doc.notes.map((x) => ({ id: x.id, text: x.text, position: x.pos.map(r2) })),
+          ...(editor.variables.length ? { variables: variablesOut(editor) } : {}),
         } };
       },
     },
