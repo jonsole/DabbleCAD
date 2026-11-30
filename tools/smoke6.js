@@ -299,6 +299,30 @@ await shot('s-final');
   const before = dimBox('Wall thickness').value;
   await typeIn(dimBox('Wall thickness'), '40');
   check('dims-refused', dimBox('Wall thickness').value === before && [...document.querySelectorAll('.toast')].some((t) => /Wall thickness can't be above/.test(t.textContent)), [before, dimBox('Wall thickness').value, [...document.querySelectorAll('.toast')].map((t) => t.textContent)]);
+  // resizing keeps the wall in mm: by a Size box, by the handles (the same path), in a group; undo puts it back
+  ed.select([tube.id]); ed.setSize('x', 120, true); await wait(100);
+  check('dims-resize-keeps-wall', dimBox('Outer diameter').value === '120' && dimBox('Wall thickness').value === '5' && dimBox('Inner diameter').value === '110', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  {
+    const M = ed.frame.constructor, nodes = [ed.node(tube.id)], start = ed.startMatrices(nodes), b = ed.bounds(nodes);
+    const half = new M().makeTranslation(b.min.x, b.min.y, b.min.z).multiply(new M().makeScale(0.5, 0.5, 0.5)).multiply(new M().makeTranslation(-b.min.x, -b.min.y, -b.min.z));
+    ed.applyLocal(nodes, start, half); await wait(20);
+    ed.applyLocal(nodes, start, half);   // applied twice in a drag: from the start each time
+    ed.sync(); ed.commit(); ed.emit('selection'); await wait(100);
+  }
+  check('dims-drag-keeps-wall', dimBox('Outer diameter').value === '60' && dimBox('Wall thickness').value === '5', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  ed.undo(); ed.select([tube.id]); await wait(100);
+  check('dims-resize-undo', dimBox('Outer diameter').value === '120' && dimBox('Wall thickness').value === '5', [dimBox('Outer diameter').value, dimBox('Wall thickness').value]);
+  ed.undo(); ed.select([tube.id]); await wait(100);
+  check('dims-resize-undo2', dimBox('Outer diameter').value === '60' && dimBox('Wall thickness').value === '5');
+  // a box's corner radius stays put when the box grows
+  {
+    const bx = add('box', 0, 60);
+    ed.select([bx.id]); await wait(80);
+    await typeIn(dimBox('Corner radius'), '2');
+    ed.setSize('z', 80); ed.setSize('x', 70); await wait(100);
+    check('dims-corner-kept', dimBox('Corner radius').value === '2' && dimBox('Height').value === '80', [dimBox('Corner radius').value, dimBox('Height').value]);
+    ed.deleteSelection(); await wait(60);
+  }
   // a cone: base and top on their own
   const cone = add('cone', -60, 0);
   ed.select([cone.id]); await wait(100);

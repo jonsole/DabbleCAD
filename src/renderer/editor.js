@@ -358,12 +358,20 @@ export class Editor extends Emitter {
       m.fromArray(start.get(n.id)).premultiply(deltaWorld);
       m.toArray(n.matrix);
     }
+    // a resize keeps walls, bevels and corners at their mm sizes (shapes rebuilt now; a group
+    // whose shapes changed is rebuilt by the sync that ends the drag)
+    if (start.walls) {
+      const changed = V.keepWalls(nodes, start.walls);
+      for (const n of changed) if (n.type === 'shape') this._syncMesh(n);
+    }
     this.touch(nodes);
   }
 
+  /** The nodes' matrices (and walls) before a move, resize or turn, to apply changes from. */
   startMatrices(nodes) {
     const map = new Map();
     for (const n of nodes) map.set(n.id, [...n.matrix]);
+    map.walls = V.wallsBefore(nodes);
     return map;
   }
 

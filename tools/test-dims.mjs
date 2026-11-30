@@ -1,6 +1,6 @@
 // Real dimensions of the basic shapes (no app needed): node tools/test-dims.mjs
 import assert from 'node:assert/strict';
-import { DIMS, getDims, setDim, dimsOf, replacedParams, DimError } from '../src/renderer/core/dimensions.js';
+import { DIMS, getDims, setDim, dimsOf, replacedParams, DimError, keepMm, fixedDims } from '../src/renderer/core/dimensions.js';
 
 let n = 0;
 const ok = (name) => { n++; console.log('ok  ', name); };
@@ -126,6 +126,31 @@ ok('half sphere, capsule, paraboloid templates');
   near(d.outer, 40); near(d.inner, 20); near(d.tube, 10);
   refused(() => setDim('torus', p2, c, 'tube', 50), /wider than the ring/);
   ok('torus: outer, inner and tube diameters');
+}
+
+// a resize keeps walls, bevels and corners in mm; the rest scales
+{
+  const keep = (kind, p, c0, c1) => getDims(kind, { ...p, ...keepMm(kind, p, c0, c1) }, c1);
+  let d = keep('tube', { wall: 2.5, sides: 48, bevel: 1 }, [1, 1, 1], [2, 2, 3]);
+  near(d.outer, 40); near(d.wall, 2.5); near(d.inner, 35); near(d.bevel, 1); near(d.height, 60);
+  d = keep('tube', { wall: 2.5, sides: 48, bevel: 0 }, [1, 1, 1], [0.1, 0.1, 1]);   // too small to keep it: as thick as it can be
+  near(d.wall, 0.98);
+  d = keep('box', { radius: 2, steps: 10 }, [1, 1, 1], [3, 1, 2]);
+  near(d.corner, 2); near(d.width, 60);
+  d = keep('cylinder', { sides: 48, bevel: 2, segments: 4 }, [1, 1, 1], [0.5, 0.5, 0.5]);
+  near(d.bevel, 2); near(d.diameter, 10);
+  near(keep('ring', { wall: 1.2, sides: 64 }, [1, 1, 1], [4, 4, 1]).wall, 1.2);
+  near(keep('bowl', { wall: 1.5, steps: 48 }, [2, 2, 2], [1, 1, 1]).wall, 3);
+  assert.deepEqual(keepMm('tube', { wall: 2.5, bevel: 0 }, [1, 1, 1], [1, 1, 1]), {});   // a move or turn: nothing
+  assert.deepEqual(keepMm('torus', { radius: 7.5, tube: 2.5 }, [1, 1, 1], [2, 2, 2]), {}); // the torus tube scales
+  assert.deepEqual(fixedDims('tube'), ['wall', 'bevel']);
+  // setting one dimension keeps the others: a taller tube keeps its bevel
+  const [p2, c] = apply('tube', { wall: 2.5, sides: 48, bevel: 1 }, [1, 1, 1], 'height', 60);
+  near(getDims('tube', p2, c).bevel, 1);
+  // a box's width keeps its corner radius
+  const [p3, c3] = apply('box', { radius: 2, steps: 10 }, [1, 1, 1], 'width', 100);
+  near(getDims('box', p3, c3).corner, 2);
+  ok('resizing keeps walls, bevels and corners at their mm sizes');
 }
 
 // what each kind offers and replaces

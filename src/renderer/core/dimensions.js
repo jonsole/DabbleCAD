@@ -253,5 +253,45 @@ export function setDim(kind, params, c, key, mm) {
   const spec = DIMS[kind];
   const r = spec && spec.set({ ...params }, [...c], key, mm);
   if (!r) throw new DimError(`A ${kind} has no "${key}" dimension`);
-  return { c: r.c || [...c], params: r.params || {} };
+  const c1 = r.c || [...c], set = r.params || {};
+  // the walls, bevels and corners this didn't set itself keep their mm sizes as the shape changes
+  const kept = keepMm(kind, params, c, c1, key);
+  for (const k of Object.keys(set)) delete kept[k];
+  return { c: c1, params: { ...set, ...kept } };
+}
+
+// ---------------------------------------------------------------- resizing keeps them in mm
+// Walls, bevels and corner radii keep their size in mm when a shape is resized (by its handles,
+// a Size box, or another dimension): only the shape around them grows. Each is a template setting
+// times a scale, so on a resize the setting is worked out again from its mm.
+const xyScale = (c) => Math.min(c[0], c[1]);
+const bevelScale = (c) => Math.min(xyScale(c), c[2]);
+const FIXED = {
+  box: [{ key: 'corner', param: 'radius', k: (c) => Math.min(...c), min: 0, max: 9.99 }],
+  cylinder: [{ key: 'bevel', param: 'bevel', k: bevelScale, min: 0, max: 9 }],
+  polygon: [{ key: 'bevel', param: 'bevel', k: bevelScale, min: 0, max: 9 }],
+  tube: [{ key: 'wall', param: 'wall', k: xyScale, min: 0.2, max: 9.8 }, { key: 'bevel', param: 'bevel', k: bevelScale, min: 0, max: 2 }],
+  ring: [{ key: 'wall', param: 'wall', k: xyScale, min: 0.3, max: 5 }],
+  bowl: [{ key: 'wall', param: 'wall', k: xyScale, min: 0.4, max: 6 }],
+};
+
+/** The dimensions a kind keeps in mm when it is resized (['wall', 'bevel'...]). */
+export const fixedDims = (kind) => (FIXED[kind] || []).map((f) => f.key);
+
+/**
+ * The settings that keep a shape's walls, bevels and corners at their mm sizes when its scales
+ * go from `c0` to `c1` (`params` as they were at `c0`). `except`: a dimension being set itself.
+ * Returns the changed settings ({} when none). A wall that can't stay as thick (the shape got too
+ * small for it) is made as thick as it can be.
+ */
+export function keepMm(kind, params, c0, c1, except = null) {
+  const out = {};
+  for (const f of FIXED[kind] || []) {
+    if (f.key === except || typeof params[f.param] !== 'number') continue;
+    const k0 = f.k(c0), k1 = f.k(c1);
+    if (!(k0 > 0) || !(k1 > 0) || Math.abs(k0 - k1) <= 1e-12 * k0) continue;
+    const t = Math.min(f.max, Math.max(f.min, (params[f.param] * k0) / k1));
+    if (Math.abs(t - params[f.param]) > 1e-12) out[f.param] = t;
+  }
+  return out;
 }

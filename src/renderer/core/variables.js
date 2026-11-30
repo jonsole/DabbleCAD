@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { getGeometry, expandBox } from './geometry.js';
 import { solveVariables, evalFormula, variablesIn, ExprError } from './expr.js';
-import { getDims, setDim, DimError } from './dimensions.js';
+import { getDims, setDim, DimError, keepMm, fixedDims } from './dimensions.js';
 
 export const LINK_KEYS = ['size.x', 'size.y', 'size.z', 'pos.x', 'pos.y', 'pos.z'];
 const isLinkKey = (k) => LINK_KEYS.includes(k) || k === 'round' || /^param\.[A-Za-z0-9_]+$/.test(k) || /^dim\.[a-z_]+$/.test(k);
@@ -120,6 +120,42 @@ function setOwnSize(node, parent, i, size) {
 export function worldScales(node, parent) {
   const w = parent.clone().multiply(new THREE.Matrix4().fromArray(node.matrix)).elements;
   return [0, 1, 2].map((i) => Math.hypot(w[i * 4], w[i * 4 + 1], w[i * 4 + 2]));
+}
+
+const mat = (a) => new THREE.Matrix4().fromArray(a);
+
+/**
+ * Before a resize: each shape's settings and scales (for the shapes in `nodes`, and inside them,
+ * that have walls, bevels or corners), so keepWalls can put those back to their mm sizes after.
+ */
+export function wallsBefore(nodes, parent = new THREE.Matrix4()) {
+  const snap = new Map();
+  const walk = (n, p) => {
+    if (n.type === 'shape') { if (fixedDims(n.kind).length) snap.set(n, { params: { ...(n.params || {}) }, c: worldScales(n, p) }); }
+    else if (n.children) { const w = p.clone().multiply(mat(n.matrix)); for (const ch of n.children) walk(ch, w); }
+  };
+  for (const n of nodes) walk(n, parent);
+  return snap;
+}
+
+/**
+ * After a resize (from the state `snap` saved by wallsBefore): walls, bevels and corners back to
+ * their mm sizes, the shape having grown around them. Returns the nodes of `nodes` that changed.
+ */
+export function keepWalls(nodes, snap, parent = new THREE.Matrix4()) {
+  const changed = new Set();
+  if (!snap || !snap.size) return changed;
+  const walk = (n, p, top) => {
+    if (n.type === 'shape') {
+      const s = snap.get(n);
+      if (!s) return;
+      const want = { ...s.params, ...keepMm(n.kind, s.params, s.c, worldScales(n, p)) };
+      const cur = n.params || {};
+      if (Object.keys(want).some((k) => cur[k] !== want[k])) { n.params = want; changed.add(top); }
+    } else if (n.children) { const w = p.clone().multiply(mat(n.matrix)); for (const ch of n.children) walk(ch, w, top); }
+  };
+  for (const n of nodes) walk(n, parent, n);
+  return changed;
 }
 
 /** A shape's real dimensions in mm (see dimensions.js): { diameter: 20, ... }. */
@@ -232,7 +268,12 @@ export function applyLinks(doc, solved = solve(doc), { paramDef = () => null } =
           if ((key === 'round' || key.startsWith('edge.')) && v < 0) throw new ExprError("A radius can't be below 0");
         } catch (e) { problems.push({ id: n.id, key, message: e instanceof ExprError ? e.message : String(e.message || e) }); continue; }
         let did = false;
-        if (pass === 1) did = setOwnSize(n, parent, AXES[key.slice(-1)], v);
+        if (pass === 1) {
+          // a linked size keeps the walls, bevels and corners in mm, like any other resize
+          const snap = wallsBefore([n], parent);
+          did = setOwnSize(n, parent, AXES[key.slice(-1)], v);
+          if (did) keepWalls([n], snap, parent);
+        }
         else if (pass === 2) did = setWorldMin(n, parent, AXES[key.slice(-1)], v);
         else if (Math.abs((current(n, parent, key) ?? NaN) - v) > 1e-12 || current(n, parent, key) == null) {
           // values are replaced, never changed in place (copies share them)
