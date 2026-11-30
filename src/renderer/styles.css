@@ -649,3 +649,25 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 /* the strip reaches the inspector's corner: the inspector starts below it so neither covers the other */
 .strip-crowded > .inspector { top: 62px; }
 .strip-compact .btn-label { display: none; }
+
+/* ---------- variables (named sizes; Size / Pos boxes linked to formulas) ---------- */
+.xyz .input.linked { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.var-card { left: 120px; right: auto; top: 70px; width: 440px; }
+.var-card[hidden] { display: none; }
+.var-icon { display: inline-flex; color: var(--accent); margin-right: 4px; }
+.var-count { color: var(--muted); font-weight: 400; }
+.var-close { height: 28px; min-width: 28px; padding: 0; }
+.var-body { padding: 8px 10px 4px; display: flex; flex-direction: column; gap: 4px; }
+.var-row { display: grid; grid-template-columns: 78px 12px 1fr 90px 64px 28px; gap: 5px; align-items: center; }
+.var-headrow span { font-size: 11px; color: var(--muted); font-weight: 600; }
+.var-row .input, .var-row .select { height: 28px; padding: 0 6px; min-width: 0; width: 100%; }
+.var-name { font-weight: 600; }
+.var-expr { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.var-row .input.bad { border-color: var(--danger); }
+.var-eq { color: var(--muted); text-align: center; }
+.var-val { text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.var-val.bad { color: var(--danger); font-weight: 700; }
+.var-del { height: 28px; min-width: 28px; padding: 0; }
+.var-error { color: var(--danger); font-size: 12px; padding: 0 2px 4px; }
+.var-foot { display: flex; align-items: center; gap: 10px; padding: 6px 10px 10px; flex-wrap: wrap; }
+.var-foot .insp-note { padding: 0; }
