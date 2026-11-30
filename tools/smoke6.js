@@ -270,6 +270,11 @@ await shot('s-final');
   const own = (n) => { const b = ed.bounds([ed.node(n.id)], true); return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => +v.toFixed(3)); };
   const cyl = add('cylinder', 0, 0);
   ed.select([cyl.id]); await wait(100);
+  { // closed at first in a short window, open in a tall one
+    const sec = [...app.inspectorEl.querySelectorAll('details.insp-section')].find((d) => d.querySelector('summary').textContent === 'Dimensions');
+    check('dims-open-by-height', sec && sec.open === (window.innerHeight >= 800), [window.innerHeight, sec && sec.open]);
+    out.dimsOpen = [window.innerHeight, sec && sec.open];
+  }
   check('dims-section', !!dimBox('Diameter') && !!dimBox('Radius') && !!dimBox('Circumference') && !!dimBox('Height') && dimBox('Diameter').value === '20' && dimBox('Circumference').value === '62.83', dimBox('Circumference') && dimBox('Circumference').value);
   await typeIn(dimBox('Diameter'), '30');
   check('dims-diameter', JSON.stringify(own(cyl)) === '[30,30,20]' && dimBox('Radius').value === '15', own(cyl));

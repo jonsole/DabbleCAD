@@ -185,7 +185,8 @@ storage instead and are separate from the desktop library.
   with a variable) and the shape changes to match, keeping the rest (a tube keeps its wall
   thickness when its outside grows). Settings that are sizes are always in true mm. Resizing a
   shape (by its handles, the Size boxes or a linked size) keeps its walls, bevels and corner
-  radius at their mm sizes: only the shape around them grows.
+  radius at their mm sizes: only the shape around them grows. In a short window (under 800 px
+  tall) the Dimensions section starts closed, so the shape's settings stay in view.
 - **Variables:** named sizes like `wall = 3` or `w = 40` (the **ƒx** button on the toolbar). Type a
   formula with one into a Size or Pos box, such as `w * 2` or `wall + 1`, and the box is linked: change
   the variable and every linked shape follows. Formulas take `+ - * / ^`, brackets, units (`2 in + 5 mm`)
