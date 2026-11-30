@@ -46,10 +46,13 @@ const tile = [...document.querySelectorAll('.shape-tile')].find((t) => t.textCon
 fire(tile, 'pointerdown', { clientX: 10, clientY: 10 }); window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 10, clientY: 10 }));
 check('placing', !!ed.placing && ed.tool === 'place', ed.tool);
 const target = scr(60, -60, 0);
+// what is under the click (reported if placing goes wrong: something over the view takes the click)
+const under = () => { const el = document.elementFromPoint(target.clientX, target.clientY); const ir = app.inspectorEl.getBoundingClientRect(); return { at: [Math.round(target.clientX), Math.round(target.clientY)], hit: el ? `${el.tagName}.${el.className}` : null, path: el ? [...(function* p(e) { while (e && e !== document.body) { yield e.className || e.tagName; e = e.parentElement; } })(el)].slice(0, 4) : null, inspector: [Math.round(ir.left), Math.round(ir.top), Math.round(ir.right), Math.round(ir.bottom)], win: [innerWidth, innerHeight], dpr: devicePixelRatio }; };
+const underBefore = under();
 window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, ...target }));
 vp.canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, ...target }));
 const pyr = ed.selectedNodes()[0]; const pb = pyr ? ed.bounds([pyr]) : null;
-check('click-place', pyr && pyr.kind === 'pyramid' && Math.abs((pb.min.x + pb.max.x) / 2 - 60) <= 1 && Math.abs((pb.min.y + pb.max.y) / 2 + 60) <= 1, pb && [pb.min.x, pb.min.y]);
+check('click-place', pyr && pyr.kind === 'pyramid' && Math.abs((pb.min.x + pb.max.x) / 2 - 60) <= 1 && Math.abs((pb.min.y + pb.max.y) / 2 + 60) <= 1, { min: pb && [pb.min.x, pb.min.y], under: underBefore });
 key('ArrowRight'); key('ArrowUp', { shiftKey: true }); key('ArrowUp', { ctrlKey: true });
 const pb2 = ed.bounds([pyr]); check('arrow-keys', Math.abs(pb2.min.x - pb.min.x - 1) < 1e-6 && Math.abs(pb2.min.y - pb.min.y - 10) < 1e-6 && Math.abs(pb2.min.z - 1) < 1e-6, [pb2.min.x - pb.min.x, pb2.min.y - pb.min.y, pb2.min.z]);
 key('d'); check('key-drop', Math.abs(ed.bounds([pyr]).min.z) < 1e-9);
