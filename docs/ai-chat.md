@@ -15,6 +15,30 @@ Settings → AI:
   LM Studio (`http://localhost:1234/v1`). Pick a model from the list. In the browser the server
   must be on the same computer; the desktop app can use one elsewhere.
 
+## Checking its work
+
+Before it says something is done, the AI checks it:
+
+- **`check_design`** runs the same checks as **Print check**, and names the shapes that have problems:
+  - shapes floating in mid-air;
+  - holes that cut nothing because they aren't grouped with a solid;
+  - parts that aren't closed solids;
+  - thin walls and overhangs;
+  - whether the design fits the printer.
+- **`look_at_design`** takes pictures of the design (up to four views, framed on chosen shapes). **xray** makes solids see-through to show holes and parts inside. Your own view doesn't change. The pictures appear in the tool's entry in the chat; click one to see it bigger.
+
+Tools take shapes by id, or by the name shown in the Objects list ("Lid", "Box 2"). When two shapes share a name, use "Lid#2" for the second.
+
+## Cost
+
+Under each reply is what it used, for example "≈ $0.07 · 3 requests · 44k tokens in (90% from the cache) · 2.1k out". Every tool call is a separate request. The cost is worked out from list prices.
+
+The conversation is cached as it grows, so each step reads earlier messages from the cache at a fraction of the input price. The system prompt and tools are kept in the cache for an hour, so a pause between messages doesn't make you pay for them again.
+
+## Copying
+
+Chat text can be selected and copied with Ctrl+C. Right-click for **Copy** (the selected text) or **Copy message** (the whole message).
+
 ## Variables
 
 The AI can use the design's variables (the **ƒx** card) like you do: "make the wall thickness a

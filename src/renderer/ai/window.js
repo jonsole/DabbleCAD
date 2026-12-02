@@ -1,11 +1,12 @@
 // The floating AI chat window: drag it by its header, resize it from the corner; where it is,
 // its size and whether it's open are remembered. Available in 3D Design and Laser.
 
-import { h, button, icon, clear, toast, confirmDialog } from '../ui/dom.js';
+import { h, button, icon, clear, toast, confirmDialog, popupMenu, modal } from '../ui/dom.js';
 import { ChatSession, scopeFor } from './chat.js';
 import { currentProvider, aiSettings, hasKey } from './config.js';
-import { providerInfo } from './providers.js';
+import { providerInfo, usageCost } from './providers.js';
 import { IMPORT_FILTERS } from '../core/io.js';
+import { platform } from '../platform.js';
 
 const LONG_SIDE = 1024;
 
@@ -68,7 +69,32 @@ function link({ url, title }) {
 
 const pretty = (v) => { try { return typeof v === 'string' ? (() => { try { return JSON.stringify(JSON.parse(v), null, 2); } catch { return v; } })() : JSON.stringify(v, null, 2); } catch { return String(v); } };
 
+/** What a reply used: "about $0.12 . 3 requests . 85k tokens in (92% from the cache) . 2.1k out". */
+export function usageText(r) {
+  const u = r.usage, k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+  const read = u.input + u.cacheRead + u.cacheWrite + u.cacheWrite1h, cost = usageCost(r.model, u);
+  return [cost != null ? `≈ $${cost < 0.01 ? cost.toFixed(3) : cost.toFixed(2)}` : null, `${u.requests} request${u.requests === 1 ? '' : 's'}`,
+    `${k(read)} tokens in${read ? ` (${Math.round((100 * u.cacheRead) / read)}% from the cache)` : ''}`, `${k(u.output)} out`].filter(Boolean).join(' · ');
+}
+function usageLine(r) {
+  const u = r.usage, cost = usageCost(r.model, u);
+  return h('div', { class: 'ai-usage', title: `Input ${u.input}, cache read ${u.cacheRead}, cache written ${u.cacheWrite + u.cacheWrite1h}, output ${u.output} tokens${cost != null ? ', at list prices' : ''}. Output includes the model's thinking.` }, usageText(r));
+}
+
 export class AiWindow {
+  /** Right-click in the chat: copy the text chosen, or the whole message under the pointer. */
+  copyMenu(e) {
+    const msg = e.target.closest('.ai-msg'), text = msg && msg.querySelector('.ai-text, .ai-body');
+    const sel = String((window.getSelection && window.getSelection()) || '').trim();
+    if (!msg && !sel) return;
+    e.preventDefault();
+    const copy = (t, what) => platform.copyText(t).then(() => toast(`${what} copied`, 'info', 1500), () => toast('Couldn\'t reach the clipboard.', 'error', 3000));
+    popupMenu([
+      { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', disabled: !sel, onClick: () => copy(sel, 'Text') },
+      text ? { label: 'Copy message', icon: 'copy', onClick: () => copy(text.innerText.trim(), 'Message') } : null,
+    ], { x: e.clientX, y: e.clientY });
+  }
+
   constructor(app) {
     this.app = app;
     this.session = new ChatSession(() => scopeFor(app, this.session), () => currentProvider(app), { askBeforeEdits: () => !!this.st().ask });
@@ -92,6 +118,7 @@ export class AiWindow {
       button({ icon: 'newchat', title: 'New chat', size: 16, onClick: () => this.newChat() }),
       button({ icon: 'close', title: 'Close', size: 16, onClick: () => this.toggle(false) }));
     this.list = h('div', { class: 'ai-list', role: 'log', 'aria-live': 'polite' });
+    this.list.addEventListener('contextmenu', (e) => this.copyMenu(e));
     this.input = h('textarea', { class: 'ai-input', rows: 2, placeholder: 'Ask about your design, or describe what to make…', 'aria-label': 'Message to the AI' });
     this.input.addEventListener('keydown', (e) => {
       e.stopPropagation();   // typing here must not trigger editor shortcuts
@@ -311,6 +338,18 @@ export class AiWindow {
     if (c.web && Array.isArray(c.result)) {
       io.append(h('div', { class: 'ai-io-h' }, `Found (${c.result.length})`), h('ul', { class: 'ai-links' }, c.result.slice(0, 10).map((r) => h('li', {}, link(r)))));
     } else if (c.result != null) io.append(h('div', { class: 'ai-io-h' }, c.status === 'error' ? 'Error' : 'Result'), h('pre', {}, pretty(c.result)));
+    // what the AI was shown (look_at_design): shown here too, open, and bigger on a click
+    if (c.images && c.images.length) {
+      const pics = c.images.map((im) => { const src = `data:${im.mediaType};base64,${im.data}`; return h('img', { class: 'ai-tool-pic', src, alt: 'The picture the AI was shown', title: 'Click to see it bigger', onclick: () => this.showPicture(src) }); });
+      io.prepend(h('div', { class: 'ai-io-h' }, 'Picture'), ...pics);
+      if (!el.dataset.shown) { el.dataset.shown = '1'; el.open = true; }
+    }
+  }
+
+  /** A picture from a tool, at full size. */
+  showPicture(src) {
+    const m = modal({ title: 'What the AI was shown', width: 860, cls: 'ai-pic-modal' });
+    m.body.append(h('img', { class: 'ai-pic-full', src, alt: 'The picture the AI was shown' }));
   }
 
   _card(v, card) {
@@ -339,6 +378,7 @@ export class AiWindow {
       v.tail.append(h('div', { class: 'ai-sources' }, h('span', { class: 'ai-io-h' }, 'Sources'), h('ul', { class: 'ai-links' }, r.sources.slice(0, 12).map((x) => h('li', {}, link(x))))));
     }
     if (r.refusal) v.tail.append(h('div', { class: 'ai-refusal' }, r.refusal));
+    if (r.done && r.usage) v.tail.append(usageLine(r));
     if (r.error) {
       const cancelled = r.error.kind === 'cancelled';
       const webOff = /web (search|fetch)[^.]*not enabled|not enabled[^.]*web (search|fetch)/i.test(r.error.message || '');

@@ -53,6 +53,36 @@ function webResult(block) {
   return {};
 }
 
+/** Anthropic's usage as { input (not cached), cacheRead, cacheWrite (5 min), cacheWrite1h, output } tokens. */
+function usageOf(u) {
+  if (!u) return null;
+  const w = u.cache_creation || {}, w1h = w.ephemeral_1h_input_tokens || 0;
+  return { input: u.input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: (u.cache_creation_input_tokens || 0) - w1h, cacheWrite1h: w1h, output: u.output_tokens || 0 };
+}
+
+// $ per million tokens [input, output, cache read]; cache writes are 1.25x input (5 min), 2x (1 hour)
+const PRICES = {
+  'claude-fable-5-2': [8, 40, 0.2], 'claude-fable-5-1': [10, 50, 1], 'claude-fable-5': [10, 50, 1],
+  'claude-opus-5-5': [4, 20, 0.2], 'claude-opus-5': [5, 25, 0.5], 'claude-opus-4-8': [5, 25, 0.5], 'claude-opus-4-7': [5, 25, 0.5], 'claude-opus-4-6': [5, 25, 0.5],
+  'claude-sonnet-5-5': [2, 10, 0.1], 'claude-sonnet-5': [2, 10, 0.2], 'claude-sonnet-4-6': [3, 15, 0.3],
+  'claude-haiku-5-5': [0.1, 0.5, 0.01], 'claude-haiku-4-5': [1, 5, 0.1],
+};
+/** About what `usage` cost in US dollars on `model` (list prices), or null for a model not listed. */
+export function usageCost(model, u) {
+  const p = u && PRICES[model];
+  if (!p) return null;
+  const [i, o, r] = p;
+  return (u.input * i + u.cacheWrite * i * 1.25 + u.cacheWrite1h * i * 2 + u.cacheRead * r + u.output * o) / 1e6;
+}
+/** Add one request's usage to a running total. */
+export function addUsage(total, u) {
+  if (!u) return total;
+  const t = total || { input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, requests: 0 };
+  for (const k of ['input', 'cacheRead', 'cacheWrite', 'cacheWrite1h', 'output']) t[k] += u[k] || 0;
+  t.requests++;
+  return t;
+}
+
 export async function anthropicProvider({ apiKey, fetch: customFetch, model, effort = 'medium', web = false }) {
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: apiKey || 'from-main-process', authToken: null, baseURL: 'https://api.anthropic.com', dangerouslyAllowBrowser: true, maxRetries: 1, ...(customFetch ? { fetch: customFetch } : {}) });
@@ -69,7 +99,9 @@ export async function anthropicProvider({ apiKey, fetch: customFetch, model, eff
       if (m.raw && m.raw.anthropic) return { role: 'assistant', content: m.raw.anthropic };
       return { role: 'assistant', content: m.content.map((c) => (c.type === 'text' ? { type: 'text', text: c.text } : { type: 'tool_use', id: c.id, name: c.name, input: c.input || {} })) };
     }
-    return { role: 'user', content: m.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content, is_error: !!r.isError })) };
+    // a tool's pictures (look_at_design) go in its result, after its text
+    return { role: 'user', content: m.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, is_error: !!r.isError,
+      content: r.images && r.images.length ? [{ type: 'text', text: r.content }, ...r.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } }))] : r.content })) };
   });
 
   return {
@@ -89,8 +121,12 @@ export async function anthropicProvider({ apiKey, fetch: customFetch, model, eff
       const body = {
         model: model || 'claude-opus-5-5',
         max_tokens: 64000,
-        // the system prompt and tool list stay byte-for-byte the same, with a cache breakpoint after them
-        system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+        // the system prompt and tool list stay byte-for-byte the same, with a cache breakpoint after
+        // them, kept an hour so a pause between messages doesn't write them again
+        system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral', ttl: '1h' } }],
+        // and one on the last block, so each step of a reply (every tool call is a request) reads the
+        // conversation so far from the cache instead of paying for all of it again
+        cache_control: { type: 'ephemeral' },
         tools: [...tools.map((t) => ({ name: t.name, description: t.description, input_schema: wireSchema(t.inputSchema), eager_input_streaming: true })), ...(web ? WEB_TOOLS : [])],
         tool_choice: { type: 'auto' },
         thinking: { type: 'adaptive' },
@@ -130,7 +166,7 @@ export async function anthropicProvider({ apiKey, fetch: customFetch, model, eff
       }
       // pause_turn: a long server-side step (web search) stopped part-way; sending it back carries on
       const stopReason = final.stop_reason === 'tool_use' ? 'tool_use' : final.stop_reason === 'max_tokens' ? 'max_tokens' : final.stop_reason === 'pause_turn' ? 'pause' : 'end';
-      return { content, stopReason, server, sources, raw: { anthropic: final.content } };
+      return { content, stopReason, server, sources, raw: { anthropic: final.content }, usage: usageOf(final.usage) };
     },
   };
 }
@@ -153,6 +189,9 @@ export async function openaiCompatibleProvider({ apiKey, baseURL, fetch: customF
         out.push({ role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input || {}) } })) } : {}) });
       } else {
         for (const r of m.results) out.push({ role: 'tool', tool_call_id: r.id, content: r.content });
+        // a tool message is text only here: its pictures follow as a user message (as a picture of the view is sent)
+        const pics = m.results.flatMap((r) => (r.images || []).map((im) => ({ name: r.name, im })));
+        if (pics.length) out.push({ role: 'user', content: [{ type: 'text', text: `The picture${pics.length > 1 ? 's' : ''} from ${[...new Set(pics.map((x) => x.name))].join(', ')}:` }, ...pics.map(({ im }) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType};base64,${im.data}` } }))] });
       }
     }
     return out;
