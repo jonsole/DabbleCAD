@@ -973,6 +973,8 @@ export class App {
     const ed = this.editor;
     const ctrl = e.ctrlKey || e.metaKey, shift = e.shiftKey;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // text chosen on the page (the AI chat's words): Ctrl+C copies it, not the selected shapes
+    if (ctrl && key === 'c' && String((window.getSelection && window.getSelection()) || '').trim()) return;
     const done = () => { e.preventDefault(); e.stopPropagation(); };
     const voxel = this._isVoxel();
 

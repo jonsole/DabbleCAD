@@ -1,5 +1,5 @@
 // DabbleCAD - Electron main process
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, net, clipboard } = require('electron');
 const { spawn } = require('node:child_process');
 const { registerUpdater } = require('./updater');
 const { registerGoogleAuth } = require('./googleauth');
@@ -394,6 +394,10 @@ ipcMain.handle('dialog:pick-app', async () => {
 });
 
 registerUpdater({ ipcMain, app, net, shell, getWindow: () => win, getSettings: () => settings, smoke: !!SMOKE, argValue });
+// the clipboard, from the main process: it works whether or not the window has focus (the renderer's Clipboard API doesn't)
+ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text ?? '')); return true; });
+ipcMain.handle('clipboard:read', () => (SMOKE ? clipboard.readText() : null)); // only the smoke tests read it back
+
 ipcMain.handle('shell:open-external', (_e, url) => {
   // only this fork's, the original app's and the web version's pages
   if (typeof url === 'string' && /^https:\/\/(github\.com\/(jonsole|DJMcNewgent)\/|jonsole\.github\.io\/)/.test(url)) shell.openExternal(url);

@@ -8,8 +8,10 @@ import { nodeEdgeData, edgeRoundIndex, nodeShapeEdits, getGeometry } from '../co
 import { importFiles, EXPORT_FORMATS } from '../core/io.js';
 import { kindName } from '../core/shapes.js';
 import { ToolError, helpers } from './tools.js';
+import { screenshotView } from '../mcp/designtools.js';
+import { analyzePrint, DEFAULT_BED } from '../core/printcheck.js';
 
-const { nodesFor, focus, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes } = helpers;
+const { namedNodes, nodesFor, focus, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes } = helpers;
 const one = (description = 'Id of one shape (from the design summary or list_nodes).') => ({ type: 'string', description });
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
@@ -307,6 +309,68 @@ export const MORE_TOOLS = [
         ed.fitView();
       } else ed.viewport.viewFrom(...views[i.view]);
       return { view: i.view };
+    },
+  },
+  {
+    name: 'look_at_design',
+    kind: 'read',
+    description: 'Look at the design: pictures of the 3D view (one per view asked for), framed on the given shapes or the whole design. Use it to check your work before you say it is done: that parts touch where they should, nothing floats, holes go through, it looks like what was asked. xray makes solids see-through to show holes and parts inside. The user\'s own view is not changed.',
+    inputSchema: obj({
+      views: { type: 'array', items: { type: 'string', enum: ['iso', 'front', 'back', 'left', 'right', 'top', 'bottom'] }, minItems: 1, maxItems: 4, description: 'Which views (default iso). Square-on views (front, top...) show sizes and alignment; iso shows the shape.' },
+      ids: { type: 'array', items: { type: 'string' }, description: 'Frame on these shapes (default: the whole design).' },
+      xray: { type: 'boolean', description: 'See-through solids, to show holes and what is inside.' },
+    }),
+    run: ({ editor: ed, app }, i) => {
+      if (!app || !app.viewport) throw new ToolError('The 3D view is not available.');
+      const nodes = i.ids && i.ids.length ? nodesFor(ed, i.ids, { edit: false }) : null;
+      const views = (i.views && i.views.length ? i.views : ['iso']).slice(0, 4);
+      const size = views.length > 2 ? 512 : 640;
+      // x-ray: every solid see-through for the pictures, then back as it was
+      const saved = [];
+      if (i.xray) {
+        for (const m of ed.meshes.values()) {
+          const mat = m.material;
+          if (!mat || saved.some((x) => x.mat === mat)) continue;
+          saved.push({ mat, transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite });
+          mat.transparent = true; mat.opacity = Math.min(mat.opacity, 0.35); mat.depthWrite = false; mat.needsUpdate = true;
+        }
+      }
+      let images;
+      try {
+        images = views.map((view) => { const s = screenshotView(app, { view, nodes, size }); return { mediaType: s.mimeType, data: s.data }; });
+      } finally {
+        for (const x of saved) { Object.assign(x.mat, { transparent: x.transparent, opacity: x.opacity, depthWrite: x.depthWrite }); x.mat.needsUpdate = true; }
+        if (saved.length) app.viewport.requestRender();
+      }
+      return { views, framed: nodes ? nodes.map((n) => n.id) : 'whole design', xray: !!i.xray, images };
+    },
+  },
+  {
+    name: 'check_design',
+    kind: 'read',
+    description: 'Check the design before you say it is done, as the user\'s Print check does: shapes floating in mid-air (named), holes that cut nothing because they are not grouped with a solid, parts that are not closed solids, the design floating above or sinking below the workplane, thin walls, overhangs that need supports, and whether it fits the printer. Fix the problems it finds (or say why they are fine).',
+    inputSchema: obj({ selected_only: { type: 'boolean', description: 'Check only the selected shapes.' } }),
+    run: async ({ editor: ed, app }, i) => {
+      const bed = { ...DEFAULT_BED, ...((app && app.settings.bed) || {}) };
+      const res = analyzePrint(ed, { selectedOnly: !!i.selected_only, bed });
+      const pool = i.selected_only ? ed.selectedNodes() : ed.doc.nodes;
+      const names = new Map(namedNodes(ed).map((x) => [x.n, x.label]));
+      const tag = (n) => ({ id: n.id, name: names.get(n) || n.name || kindName(n) });
+      const solids = pool.filter((n) => !n.hidden && !n.hole);
+      const boxes = new Map(pool.filter((n) => !n.hidden).map((n) => [n, ed.bounds([n], true)]));
+      const near = (a, b, e = 0.05) => a.min.x <= b.max.x + e && b.min.x <= a.max.x + e && a.min.y <= b.max.y + e && b.min.y <= a.max.y + e && a.min.z <= b.max.z + e && b.min.z <= a.max.z + e;
+      // a solid above the workplane that touches no other solid would print in mid-air
+      const floating = solids.filter((n) => {
+        const b = boxes.get(n);
+        if (!b || b.isEmpty() || b.min.z <= 0.05) return false;
+        return !solids.some((o) => o !== n && boxes.get(o) && !boxes.get(o).isEmpty() && near(b, boxes.get(o)));
+      }).map((n) => ({ ...tag(n), above_workplane: out(ed, boxes.get(n).min.z) }));
+      // a hole on its own (not in a group) cuts nothing
+      const looseHoles = pool.filter((n) => !n.hidden && n.hole).map(tag);
+      const problems = res.items.filter((x) => x.level !== 'ok').map((x) => ({ level: x.level, problem: x.title, detail: x.detail }));
+      if (floating.length) problems.push({ level: 'error', problem: `${floating.length} shape${floating.length > 1 ? 's float' : ' floats'} in mid-air`, detail: 'Above the workplane and touching no other solid: drop them, or move them onto what they should sit on.', shapes: floating });
+      if (looseHoles.length) problems.push({ level: 'warn', problem: `${looseHoles.length} hole${looseHoles.length > 1 ? 's cut' : ' cuts'} nothing`, detail: 'A hole only cuts the solids it is grouped with: group it with them.', shapes: looseHoles });
+      return { ok: !problems.some((p) => p.level === 'error'), problems, passed: res.items.filter((x) => x.level === 'ok').map((x) => x.title), ...(res.summary ? { summary: res.summary } : {}) };
     },
   },
   // ---- lock, hide, transparent, multicolour, group mode

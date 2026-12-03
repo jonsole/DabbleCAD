@@ -274,6 +274,68 @@ ok('no printer or laser control tools', out.deviceTools.length === 0);
   ed.load(lib.doc.newDoc());
 }
 
+// ---- from ElectroCAD: names for shapes, check_design, look_at_design, tool pictures, usage, copy
+{
+  const { scopeFor } = window.dabbleAi;
+  const lib = window.dabbleLib, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  app.setViewMode('design');
+  const ed = app.editor;
+  ed.load(lib.doc.newDoc()); await wait(60);
+  const sc = scopeFor(app, app.ai.session);
+  const run = (n, i) => window.dabbleAi.runTool(sc.ctx, n, i, sc.tools);
+  await run('add_shape', { catalogId: 'box', name: 'Base', size: { x: 40, y: 40, z: 10 } });
+  const base = ed.selectedNodes()[0].id;
+  await run('add_shape', { catalogId: 'box', name: 'Peg', size: { x: 10, y: 10, z: 10 }, position: { x: 0, y: 0, z: 10 } });
+  await run('add_shape', { catalogId: 'box', name: 'Peg', size: { x: 10, y: 10, z: 10 }, position: { x: 60, y: 0, z: 30 } });   // in mid-air
+  const pegs = ed.doc.nodes.filter((n) => n.name === 'Peg');
+  // by name, a repeated name by #n, and an ambiguous one refused with the choices
+  const byName = await run('get_node', { id: 'Base' });
+  check('names: by name', byName.ok && byName.result.id === base);
+  const second = await run('get_node', { id: 'Peg#2' });
+  check('names: #n picks', second.ok && second.result.id === pegs[1].id);
+  const amb = await run('get_node', { id: 'Peg' });
+  check('names: ambiguous refused with choices', !amb.ok && /2 shapes are called "Peg"/.test(amb.error) && amb.error.includes(pegs[0].id));
+  // a hole on its own, and the floating peg
+  await run('add_shape', { catalogId: 'cylinder-hole', name: 'Bore', size: { x: 6, y: 6, z: 12 }, position: { x: 0, y: 0, z: 0 } });
+  const chk = await run('check_design', {});
+  const floatP = chk.ok && chk.result.problems.find((p) => /mid-air/.test(p.problem));
+  const holeP = chk.ok && chk.result.problems.find((p) => /cuts? nothing/.test(p.problem));
+  check('check: floating shape named', !!floatP && floatP.shapes.length === 1 && floatP.shapes[0].id === pegs[1].id && floatP.shapes[0].name === 'Peg');
+  check('check: loose hole named', !!holeP && holeP.shapes.some((s) => s.name === 'Bore'));
+  check('check: not ok', chk.ok && chk.result.ok === false);
+  // look_at_design: pictures, and x-ray puts the materials back
+  const mats = [...ed.meshes.values()].map((m) => [m.material, m.material.opacity, m.material.transparent]);
+  const look = await run('look_at_design', { views: ['iso', 'top'], xray: true });
+  check('look: two pictures', look.ok && look.result.images.length === 2 && look.result.images.every((im) => im.mediaType === 'image/png' && im.data.length > 1000));
+  check('look: x-ray undone', mats.every(([m, o, t]) => m.opacity === o && m.transparent === t));
+  check('look: framed on a shape', (await run('look_at_design', { ids: ['Base'] })).ok);
+  // the chat puts a tool's pictures beside its text (not in the JSON), and shows them in the chip
+  const s = app.ai.session;
+  s.scope = sc;   // as a sent message sets it
+  const reply = { id: 'pics1', kind: 'reply', text: '', chips: [], cards: [], sources: [], error: null, refusal: null, done: false, edits: 0 };
+  const res = await s._runCall(reply, { id: 'tc-look', name: 'look_at_design', input: {} });
+  check('pictures: beside the text', Array.isArray(res.images) && res.images.length === 1 && !res.content.includes('"images"') && !res.content.includes(res.images[0].data.slice(0, 40)));
+  const win = document.querySelector('.ai-win') || document;
+  check('pictures: shown in the chip', !!win.querySelector('.ai-tool-pic'));
+  // a reply's usage line
+  const r = { id: 'usage1', kind: 'reply', text: 'Done.', chips: [], cards: [], sources: [], error: null, refusal: null, done: true, edits: 0,
+    usage: { input: 1200, cacheRead: 40000, cacheWrite: 3000, cacheWrite1h: 0, output: 2100, requests: 3 }, model: 'claude-opus-5-5' };
+  app.ai._event({ type: 'text', reply: r, text: 'Done.' });
+  app.ai._event({ type: 'done', reply: r });
+  const line = [...document.querySelectorAll('.ai-usage')].at(-1)?.textContent || '';
+  check('usage line', /^≈ \$0\.07 · 3 requests · 44k tokens in \(90% from the cache\) · 2\.1k out$/.test(line));
+  // chat text can be selected, and copied through the main process
+  const msg = [...document.querySelectorAll('.ai-msg')].at(-1);
+  check('copy: text selectable', !!msg && getComputedStyle(msg).userSelect === 'text');
+  await native.copyText('copied from the chat');
+  check('copy: main-process clipboard', (await native.readClipboard()) === 'copied from the chat');
+  msg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+  await wait(30);
+  const items = [...document.querySelectorAll('.menu .menu-label')].map((x) => x.textContent);
+  check('copy: right-click menu', items.includes('Copy') && items.includes('Copy message'));
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+}
+
 // ---- web tools: a paused search is sent back, chips and sources are shown
 {
   const s = app.ai.session;

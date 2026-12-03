@@ -15,7 +15,7 @@ import { VARIABLE_TOOLS } from './vartools.js';
 import { FETCH_PAGE, pageFetchAvailable } from './webtool.js';
 
 export const DESIGN_TOOLS = [...TOOLS, ...MORE_TOOLS, ...VARIABLE_TOOLS];
-import { AiError } from './providers.js';
+import { AiError, addUsage } from './providers.js';
 
 export const SYSTEM_PROMPT = `You are the design assistant inside DabbleCAD Plus, a 3D design app for making things to 3D print, in the style of Tinkercad. You help the user by answering questions about their design and by building or changing it with the tools you have.
 
@@ -27,11 +27,13 @@ How DabbleCAD works:
 - The shape catalog (list_shape_catalog) has boxes, cylinders, spheres, cones, text, and many more, each with its own settings (for example a box's corner radius, a cylinder's sides). Use add_shape with a size to make one exactly as big as needed.
 - Locked shapes belong to the user: never try to move or change them.
 - Edges can be rounded or chamfered (list_edges, set_edges), shapes cut with a plane (split), and single shapes reshaped by moving their faces, edges or corners (list_parts, move_parts), as in the Edge, Face and Corner modes.
-- You can move the workplane onto a shape or a face (set_workplane) to build on it, change the view so the user can see your work (set_view), lock / hide / show shapes (set_flags), change a group's mode, pin notes, import files the user attached to the chat (list_attachments, import_file) and export the design (export_design).
+- You can move the workplane onto a shape or a face (set_workplane) to build on it, change the view so the user can see your work (set_view), look at the design yourself (look_at_design: several views, xray shows holes and parts inside), check it for problems (check_design: shapes in mid-air, holes that cut nothing, thin walls, fit on the printer), lock / hide / show shapes (set_flags), change a group's mode, pin notes, import files the user attached to the chat (list_attachments, import_file) and export the design (export_design).
 
 How to work:
 - Read before you edit: the design summary in each message lists every shape with its id and bounding box; use get_node, measure or list_shape_catalog when you need more.
 - Prefer few, precise tool calls with exact sizes and positions over many small adjustments.
+- Before you say something is done, check it: check_design for problems, and look_at_design to see that it looks like what was asked. Fix what's wrong first.
+- Tools take shapes by id or by the name the user sees ("Lid", "Box 2"; a name used twice as "Lid#2").
 - Every edit you make is one undo step the user can take back, so make reasonable choices instead of asking about details; ask only when the request is genuinely unclear.
 - After building something, make sure the result is selected (add_shape and group leave their result selected; use select otherwise), and say briefly what you made, with its main sizes.
 - Keep replies short and plain. Don't repeat the design summary back.
@@ -142,6 +144,7 @@ export class ChatSession {
             }
           },
         });
+        if (res.usage) { reply.usage = addUsage(reply.usage, res.usage); reply.model = provider.model || reply.model; }
         if (res.stopReason === 'refusal') {
           reply.refusal = res.refusal || 'The model declined this request.';
           // the turn that was declined leaves the conversation, so the next message starts clean
@@ -199,9 +202,13 @@ export class ChatSession {
     this.emit({ type: 'chip', reply, chip });
     const finish = (ok, payload, extra = {}) => {
       chip.status = ok ? 'ok' : extra.skipped ? 'skipped' : 'error';
+      // a result's pictures (look_at_design) travel beside its text, not inside the JSON
+      let images = null;
+      if (payload && typeof payload === 'object' && Array.isArray(payload.images)) ({ images, ...payload } = payload);
+      if (images && images.length) chip.images = images;
       chip.result = payload;
       this.emit({ type: 'chip', reply, chip });
-      return { id: call.id, name: call.name, content: typeof payload === 'string' ? payload : JSON.stringify(payload), isError: !ok };
+      return { id: call.id, name: call.name, content: typeof payload === 'string' ? payload : JSON.stringify(payload), ...(images && images.length ? { images } : {}), isError: !ok };
     };
     if (call.inputError) return finish(false, call.inputError);
     if (!tool) return finish(false, `There's no tool called "${call.name}".`);

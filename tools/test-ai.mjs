@@ -1,7 +1,7 @@
 // Adapter fixture tests for the AI chat providers (no network): node tools/test-ai.mjs
 // Each provider talks to a fake fetch that replays a recorded-style streamed reply.
 import assert from 'node:assert/strict';
-import { anthropicProvider, openaiCompatibleProvider, AiError } from '../src/renderer/ai/providers.js';
+import { anthropicProvider, openaiCompatibleProvider, AiError, usageCost, addUsage } from '../src/renderer/ai/providers.js';
 import { checkSchema, wireSchema } from '../src/renderer/ai/schema.js';
 
 const sse = (events) => events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`).join('');
@@ -50,7 +50,8 @@ await test('anthropic: text + tool call, request shape', async () => {
   assert.deepEqual(b.thinking, { type: 'adaptive' });
   assert.deepEqual(b.output_config, { effort: 'high' });
   assert.equal(b.fallbacks, 'default');
-  assert.equal(b.system[0].cache_control.type, 'ephemeral');
+  assert.deepEqual(b.system[0].cache_control, { type: 'ephemeral', ttl: '1h' }, 'the system prompt and tools are kept an hour');
+  assert.deepEqual(b.cache_control, { type: 'ephemeral' }, 'the conversation is cached as it grows');
   assert.equal(b.tools[0].eager_input_streaming, true);
   assert.equal(b.tools[0].input_schema.properties.count.minimum, undefined, 'bounds stripped from the wire schema');
   assert.match(f.calls[0].headers['anthropic-beta'] || '', /server-side-fallback-2026-07-01/);
@@ -162,6 +163,21 @@ await test('schema checks', async () => {
   assert.ok(checkSchema(s, { catalogId: 'box', count: 9 }).length);
   assert.ok(checkSchema(s, { catalogId: 'box', extra: 1 }).length);
   assert.equal(wireSchema(s).properties.count.maximum, undefined);
+});
+
+await test('anthropic: usage comes back with each step, and what it cost', async () => {
+  const start = ['message_start', { message: { ...msgStart[1].message, usage: { input_tokens: 200, cache_read_input_tokens: 15000, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_5m_input_tokens: 2000, ephemeral_1h_input_tokens: 1000 }, output_tokens: 0 } } }];
+  const f = fakeFetch(() => ({ body: sse([start, ['content_block_start', { index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Hi' } }], ['content_block_stop', { index: 0 }], ...msgEnd('end_turn')]) }));
+  const p = await anthropicProvider({ apiKey: 'k', fetch: f });
+  const r = await p.stream({ system: 'S', tools, messages: msgs });
+  assert.deepEqual(r.usage, { input: 200, cacheRead: 15000, cacheWrite: 2000, cacheWrite1h: 1000, output: 5 });
+  // Opus 5.5: $4 in, $20 out, $0.20 cache read; writes 1.25x (5 min) and 2x (1 hour)
+  const cost = usageCost('claude-opus-5-5', r.usage);
+  assert.ok(Math.abs(cost - (200 * 4 + 2000 * 5 + 1000 * 8 + 15000 * 0.2 + 5 * 20) / 1e6) < 1e-12, String(cost));
+  assert.equal(usageCost('some-local-model', r.usage), null);
+  const t = addUsage(addUsage(null, r.usage), r.usage);
+  assert.equal(t.requests, 2);
+  assert.equal(t.cacheRead, 30000);
 });
 
 console.log(`${n} passed`);

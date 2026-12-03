@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('dabbleNative', {
   installUpdate: call('update:install'),
   onUpdateProgress: (fn) => ipcRenderer.on('update:progress', (_e, p) => fn(p)),
   openExternal: call('shell:open-external'),
+  copyText: call('clipboard:write'),
+  readClipboard: call('clipboard:read'),
   // Google Drive: sign-in in the system browser, tokens and Drive requests via the main process
   driveSignIn: call('gdrive:signin'),
   driveToken: call('gdrive:token'),

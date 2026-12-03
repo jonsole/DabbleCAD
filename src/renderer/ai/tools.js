@@ -58,7 +58,8 @@ function variablesSummary(ed) {
 function nodeInfo(ed, n, { detail = false } = {}) {
   const info = {
     id: n.id,
-    name: n.name || kindName(n),
+    // the name the user sees in the Objects list ("Box 2"); tools take it as well as the id
+    name: (ed.doc.nodes.includes(n) && (namedNodes(ed).find((x) => x.n === n) || {}).label) || n.name || kindName(n),
     kind: n.type === 'group' ? `group:${n.mode || 'union'}` : n.kind,
     color: n.color,
     hole: !!n.hole,
@@ -82,13 +83,40 @@ function nodeInfo(ed, n, { detail = false } = {}) {
 }
 
 /** The nodes named by ids: every id must exist; for edits none may be locked. */
+/** Top-level shapes by the names the user sees (the Objects list): their own name, or "Box 2". */
+export function namedNodes(ed) {
+  const counts = {};
+  return ed.doc.nodes.map((n) => {
+    const base = kindName(n);
+    counts[base] = (counts[base] || 0) + 1;
+    return { n, label: n.name || `${base} ${counts[base]}` };
+  });
+}
+
+/** A shape by id, or by its name ("Lid", "Box 2"); a name used more than once by "Lid#2". */
+function nodeByRef(ed, ref) {
+  const n = ed.node(ref);
+  if (n || typeof ref !== 'string') return n;
+  const m = /^(.*?)\s*#(\d+)$/.exec(ref.trim());
+  const name = (m ? m[1] : ref).trim().toLowerCase();
+  const hits = namedNodes(ed).filter((x) => x.label.toLowerCase() === name);
+  if (!hits.length) return null;
+  if (m) {
+    const hit = hits[+m[2] - 1];
+    if (!hit) throw new ToolError(`There ${hits.length === 1 ? 'is only one shape' : `are only ${hits.length} shapes`} called "${hits[0].label}".`);
+    return hit.n;
+  }
+  if (hits.length > 1) throw new ToolError(`${hits.length} shapes are called "${hits[0].label}": ${hits.map((x, i) => `#${i + 1} ${x.n.id}`).join(', ')}. Use an id, or "${hits[0].label}#2".`);
+  return hits[0].n;
+}
+
 function nodesFor(ed, ids, { edit = true } = {}) {
   const list = Array.isArray(ids) ? ids : [ids];
   if (!list.length) throw new ToolError('No ids given.');
   return list.map((id) => {
-    const n = ed.node(id);
-    if (!n) throw new ToolError(`There's no shape with id "${id}". Use list_nodes to see the ids.`);
-    if (edit && n.locked) throw new ToolError(`"${n.name || kindName(n)}" (${id}) is locked; the user has to unlock it first.`);
+    const n = nodeByRef(ed, id);
+    if (!n) throw new ToolError(`There's no shape with id or name "${id}". Use list_nodes to see them.`);
+    if (edit && n.locked) throw new ToolError(`"${n.name || kindName(n)}" (${n.id}) is locked; the user has to unlock it first.`);
     return n;
   });
 }
@@ -478,4 +506,4 @@ export async function runTool(ctx, name, input, list = TOOLS) {
 }
 
 // shared with the other tool files (moretools.js)
-export const helpers = { nodesFor, focus, box, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes, sizeNodes, factor, linksView };
+export const helpers = { namedNodes, nodesFor, focus, box, out, inn, num, str, ids, vec, obj, nodeInfo, placeNodes, sizeNodes, factor, linksView };

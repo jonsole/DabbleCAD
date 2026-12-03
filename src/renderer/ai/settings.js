@@ -28,7 +28,7 @@ export function aiSettingsGroup(app) {
     const keyIn = h('input', { type: 'password', class: 'input ai-key', placeholder: saved ? 'Saved (type to replace)' : info.keyHint, autocomplete: 'off', spellcheck: 'false' });
     const eye = button({ icon: 'eye', title: 'Show or hide the key', size: 16, onClick: () => { keyIn.type = keyIn.type === 'password' ? 'text' : 'password'; } });
     const status = h('small', { class: 'ai-key-status' });
-    let remember = !aiOnDesktop && keyRemembered(cfg.provider);
+    let remember = !aiOnDesktop && (keyRemembered(cfg.provider) || !!cfg.remember);   // the tick holds before a key is typed
     const saveKey = async () => {
       if (!keyIn.value.trim()) return;
       await setKey(cfg.provider, keyIn.value, { remember, baseURL: cfg.provider === 'local' ? cfg.baseURL || info.baseURL : undefined });
@@ -60,6 +60,7 @@ export function aiSettingsGroup(app) {
       const cb = h('input', { type: 'checkbox', checked: remember });
       cb.addEventListener('change', async () => {
         remember = cb.checked;
+        await patch({ remember });
         setRemember(cfg.provider, remember);
         render();
       });

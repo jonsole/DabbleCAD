@@ -85,6 +85,9 @@ const browser = {
   installUpdate: async () => ({ ok: false }),
   onUpdateProgress: () => {},
   openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
+  /** Put text on the clipboard (the desktop app's own clipboard; the Clipboard API in a browser). */
+  copyText: async (text) => { await navigator.clipboard.writeText(text); return true; },
+  readClipboard: async () => null,
   listFonts: async () => [],
   loadFont: async () => null,
   pendingFile: async () => null,

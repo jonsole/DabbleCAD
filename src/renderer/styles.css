@@ -626,6 +626,12 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-links a { color: var(--accent); text-decoration: none; }
 .ai-links a:hover { text-decoration: underline; }
 .ai-host { color: var(--muted); font-size: 10.5px; }
+/* the chat's words can be selected and copied (the app is otherwise unselectable, like a toolbar); buttons stay unselectable */
+.ai-msg, .ai-chip-io, .ai-links { user-select: text; -webkit-user-select: text; cursor: auto; }
+.ai-msg .btn, .ai-msg button, .ai-chip summary { user-select: none; -webkit-user-select: none; }
+.ai-tool-pic { display: block; max-width: 100%; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; margin-bottom: calc(4px * var(--d)); }
+.ai-pic-full { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px; }
+.ai-usage { width: 100%; font-size: 11px; opacity: 0.65; }
 .ai-sources { width: 100%; border-top: 1px solid var(--border); padding-top: calc(4px * var(--d)); }
 .ai-chip.web summary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
