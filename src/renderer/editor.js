@@ -1331,6 +1331,32 @@ export class Editor extends Emitter {
     this.transformSelection(T(dx * step, dy * step, dz * step));
   }
 
+  /**
+   * The workplane axes the arrow keys move along, as seen now: { right: [x, y], up: [x, y] }, each
+   * a unit step along the workplane's X or Y. Right is the axis closest to the screen's right; Up is
+   * the other axis, pointing away from the viewer (or up the screen when looking straight down).
+   */
+  screenAxes() {
+    const cam = this.viewport.camera;
+    cam.updateMatrixWorld();
+    const toPlane = (v) => v.transformDirection(this.frameInv);
+    const right = toPlane(new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0));
+    // away from the viewer along the workplane; looking straight down, that's the screen's up
+    let away = toPlane(this.viewport.viewDirection());
+    if (Math.hypot(away.x, away.y) < 0.2) away = toPlane(new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1));
+    const snap = (v) => (Math.abs(v.x) >= Math.abs(v.y) ? [Math.sign(v.x) || 1, 0] : [0, Math.sign(v.y) || 1]);
+    const r = snap(right);
+    // Up is the other axis, in the direction that points away
+    const up = r[0] !== 0 ? [0, Math.sign(away.y) || 1] : [Math.sign(away.x) || 1, 0];
+    return { right: r, up };
+  }
+
+  /** Arrow keys: move the selection right / left / away / towards as seen on screen, along the workplane's axes. */
+  nudgeScreen(right, up, k = 1) {
+    const a = this.screenAxes();
+    this.nudge((a.right[0] * right + a.up[0] * up) * k, (a.right[1] * right + a.up[1] * up) * k, 0);
+  }
+
   dropToWorkplane() {
     const nodes = this.movableNodes();
     if (!nodes.length) return;
