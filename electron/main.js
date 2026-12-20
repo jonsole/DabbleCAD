@@ -53,7 +53,7 @@ const DEFAULT_SETTINGS = {
   autosave: true,
   units: 'mm',
   snap: 1,
-  showDims: true,
+  showDims: 'hover',
   projection: 'perspective',
   window: { width: 1500, height: 940, maximized: false },
 };

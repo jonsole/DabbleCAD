@@ -134,6 +134,15 @@ export async function settingsDialog(app, { section } = {}) {
     densitySeg.append(b);
   }
 
+  // when the selection's sizes show (see dimsMode in the gizmo)
+  const dimsSeg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Dimensions' });
+  const curDims = s.showDims === false || s.showDims === 'off' ? 'off' : s.showDims === 'always' ? 'always' : 'hover';
+  for (const [id, label] of [['always', 'Always'], ['hover', 'On hover'], ['off', 'Off']]) {
+    const b = button({ label, cls: curDims === id ? 'active' : '', onClick: () => { app.patchSettings({ showDims: id }); [...dimsSeg.children].forEach((c) => c.classList.toggle('active', c === b)); } });
+    b.dataset.dims = id;
+    dimsSeg.append(b);
+  }
+
   const gpuSel = h('select', { class: 'select' },
     h('option', { value: 'auto' }, 'Use GPU when available (recommended)'),
     h('option', { value: 'off' }, 'Software rendering (CPU only)'));
@@ -162,7 +171,7 @@ export async function settingsDialog(app, { section } = {}) {
       row('Density', 'How much space there is around buttons, boxes and panels. Text stays the same size.', densitySeg),
       row('Shadows', 'Soft shadows on the workplane.', toggle(s.shadows !== false, (v) => app.patchSettings({ shadows: v }))),
       row('Show edges', 'Draw outline edges on every shape.', toggle(!!s.edges, (v) => app.patchSettings({ edges: v }))),
-      row('Dimension labels', 'Show editable sizes next to the selection.', toggle(s.showDims !== false, (v) => app.patchSettings({ showDims: v })))),
+      row('Dimensions', 'When to show the selection\'s sizes, with arrows. On hover: only the sizes the resize handle under the mouse changes. Click a size to type it.', dimsSeg)),
     h('div', { class: 'set-group' }, h('h4', {}, 'Graphics'),
       row('Rendering', 'Changing this needs a restart.', gpuSel),
       h('div', { class: 'gpu-box' }, status, h('br'), 'Renderer: ' + (renderer || 'unknown'),
