@@ -1007,8 +1007,9 @@ export class App {
       done();
       const k = shift ? 10 : 1;
       if (ctrl) { if (key === 'ArrowUp') ed.nudge(0, 0, k); else if (key === 'ArrowDown') ed.nudge(0, 0, -k); return; }
-      if (key === 'ArrowLeft') ed.nudge(-k, 0, 0); else if (key === 'ArrowRight') ed.nudge(k, 0, 0);
-      else if (key === 'ArrowUp') ed.nudge(0, k, 0); else ed.nudge(0, -k, 0);
+      // as seen on screen: whichever way the view is turned, Right moves right and Up moves away
+      if (key === 'ArrowLeft') ed.nudgeScreen(-1, 0, k); else if (key === 'ArrowRight') ed.nudgeScreen(1, 0, k);
+      else if (key === 'ArrowUp') ed.nudgeScreen(0, 1, k); else ed.nudgeScreen(0, -1, k);
       return;
     }
     if (ctrl) {

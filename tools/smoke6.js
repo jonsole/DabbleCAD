@@ -57,6 +57,24 @@ const pyr = ed.selectedNodes()[0]; const pb = pyr ? ed.bounds([pyr]) : null;
 check('click-place', pyr && pyr.kind === 'pyramid' && Math.abs((pb.min.x + pb.max.x) / 2 - 60) <= 1 && Math.abs((pb.min.y + pb.max.y) / 2 + 60) <= 1, { min: pb && [pb.min.x, pb.min.y], under: underBefore });
 key('ArrowRight'); key('ArrowUp', { shiftKey: true }); key('ArrowUp', { ctrlKey: true });
 const pb2 = ed.bounds([pyr]); check('arrow-keys', Math.abs(pb2.min.x - pb.min.x - 1) < 1e-6 && Math.abs(pb2.min.y - pb.min.y - 10) < 1e-6 && Math.abs(pb2.min.z - 1) < 1e-6, [pb2.min.x - pb.min.x, pb2.min.y - pb.min.y, pb2.min.z]);
+// arrows follow the view: turned 180 degrees, Right moves -X and Up moves -Y (away from the viewer)
+{
+  const turn = (theta, phi = 60 * Math.PI / 180) => { vp._anim = null; vp.theta = theta; vp.phi = phi; vp._updateCamera(); };
+  const home = [vp.theta, vp.phi];
+  const at = () => { const b = ed.bounds([pyr]); return [b.min.x, b.min.y]; };
+  const moved = (keyName) => { const a = at(); key(keyName); const b = at(); return [+(b[0] - a[0]).toFixed(6), +(b[1] - a[1]).toFixed(6)]; };
+  check('arrows-home', JSON.stringify([moved('ArrowRight'), moved('ArrowUp')]) === '[[1,0],[0,1]]', [moved('ArrowLeft'), moved('ArrowDown')]);
+  turn(home[0] + Math.PI);
+  const r180 = [moved('ArrowRight'), moved('ArrowUp'), moved('ArrowLeft'), moved('ArrowDown')];
+  check('arrows-turned-180', JSON.stringify(r180) === '[[-1,0],[0,-1],[1,0],[0,1]]', r180);
+  turn(0);   // looking from the +X side towards -X: right on screen is +Y, away is -X
+  const r90 = [moved('ArrowRight'), moved('ArrowUp')];
+  check('arrows-from-the-side', JSON.stringify(r90) === '[[0,1],[-1,0]]', r90);
+  turn(-Math.PI / 2, 0.0006);   // straight down, the usual top view: as at home
+  const top = [moved('ArrowRight'), moved('ArrowUp')];
+  check('arrows-top-view', JSON.stringify(top) === '[[1,0],[0,1]]', top);
+  turn(home[0], home[1]);
+}
 key('d'); check('key-drop', Math.abs(ed.bounds([pyr]).min.z) < 1e-9);
 key('h'); check('key-hole', pyr.hole === true); key('s'); check('key-solid', pyr.hole === false);
 key('t'); check('key-transparent', pyr.transparent === true); key('t');
