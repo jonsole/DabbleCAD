@@ -21,6 +21,44 @@ export function parseLength(text, units) {
   return units === 'in' ? v * 25.4 : units === 'brick' ? v * 8 : v;
 }
 
+/** The "Dimensions" setting: 'always', 'hover' (only for the handle under the mouse) or 'off'. */
+export function dimsMode(settings) {
+  const v = settings && settings.showDims;
+  return v === false || v === 'off' ? 'off' : v === 'always' ? 'always' : 'hover';
+}
+
+/**
+ * Line segments for dimension lines, Tinkercad style: two extension lines out from the box,
+ * the dimension line between them and an arrowhead at each end. `o` is about 30 px in model units.
+ */
+export function dimensionSegments(b, axes, o) {
+  const pts = [];
+  const L = (a, c) => pts.push(a[0], a[1], a[2], c[0], c[1], c[2]);
+  const off = o * 0.75, gap = o * 0.15, over = o * 0.2;
+  // a dimension from p0 to p1 (along `dir`), drawn `out` away from the box; `side` is the arrowhead's spread
+  const dim = (p0, p1, out, side) => {
+    const at = (p, k) => [p[0] + out[0] * k, p[1] + out[1] * k, p[2] + out[2] * k];
+    const a0 = at(p0, off), a1 = at(p1, off);
+    L(at(p0, gap), at(p0, off + over));
+    L(at(p1, gap), at(p1, off + over));
+    L(a0, a1);
+    const d = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+    const len = Math.hypot(d[0], d[1], d[2]);
+    if (len < 1e-9) return;
+    const u = d.map((x) => x / len);
+    const ah = Math.min(o * 0.3, len * 0.3), aw = ah * 0.45;
+    const head = (tip, sgn) => {
+      for (const w of [1, -1]) L(tip, [tip[0] + sgn * u[0] * ah + side[0] * aw * w, tip[1] + sgn * u[1] * ah + side[1] * aw * w, tip[2] + sgn * u[2] * ah + side[2] * aw * w]);
+    };
+    head(a0, 1);
+    head(a1, -1);
+  };
+  if (axes.has('x')) dim([b.min.x, b.min.y, b.min.z], [b.max.x, b.min.y, b.min.z], [0, -1, 0], [0, 1, 0]);
+  if (axes.has('y')) dim([b.max.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.min.z], [1, 0, 0], [1, 0, 0]);
+  if (axes.has('z')) dim([b.min.x, b.min.y, b.min.z], [b.min.x, b.min.y, b.max.z], [-Math.SQRT1_2, -Math.SQRT1_2, 0], [Math.SQRT1_2, -Math.SQRT1_2, 0]);
+  return pts;
+}
+
 export function protractor() {
   const pts = [];
   const seg = (a, r0, r1) => pts.push(Math.cos(a) * r0, Math.sin(a) * r0, 0, Math.cos(a) * r1, Math.sin(a) * r1, 0);
@@ -60,6 +98,16 @@ export class Gizmo {
     this.rulerLines.visible = false;
     this.rulerLines.raycast = () => {};
     viewport.helpers.add(this.rulerLines);
+    // dimension lines with arrows for the sizes being shown
+    this.dimLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x29c5ff, depthTest: false, transparent: true }));
+    this.dimLines.renderOrder = 9;
+    this.dimLines.matrixAutoUpdate = false;
+    this.dimLines.visible = false;
+    this.dimLines.raycast = () => {};
+    viewport.helpers.add(this.dimLines);
+    this.hoverAxes = null;      // the sizes the handle under the mouse changes
+    this.dragAxes = null;       // the sizes the handle being dragged changes
+    this._dimsKey = '';
 
     // Split tool: the see-through cutting plane and its outline
     this.splitMesh = new THREE.Group();
@@ -101,18 +149,22 @@ export class Gizmo {
       const el = this._handle('gz-corner', 'Drag to resize (Shift: uniform, Alt: from centre)');
       add(el, (b) => [i ? b.max.x : b.min.x, j ? b.max.y : b.min.y, b.min.z]);
       el.addEventListener('pointerdown', (e) => this._scaleDrag(e, { x: i, y: j }));
+      this._sizeHover(el, 'xy');
     }
     for (const i of [0, 1]) {
       const ex = this._handle('gz-edge', 'Drag to resize');
       add(ex, (b, c) => [i ? b.max.x : b.min.x, c.y, b.min.z]);
       ex.addEventListener('pointerdown', (e) => this._scaleDrag(e, { x: i }));
+      this._sizeHover(ex, 'x');
       const ey = this._handle('gz-edge', 'Drag to resize');
       add(ey, (b, c) => [c.x, i ? b.max.y : b.min.y, b.min.z]);
       ey.addEventListener('pointerdown', (e) => this._scaleDrag(e, { y: i }));
+      this._sizeHover(ey, 'y');
     }
     const top = this._handle('gz-corner gz-top', 'Drag to change height');
     add(top, (b, c) => [c.x, c.y, b.max.z]);
     top.addEventListener('pointerdown', (e) => this._scaleDrag(e, { z: 1 }));
+    this._sizeHover(top, 'z');
     const lift = this._handle('gz-lift', 'Drag to raise or lower');
     add(lift, (b, c) => [c.x, c.y, b.max.z], { dy: -30, noArrows: true });
     lift.addEventListener('pointerdown', (e) => this._liftDrag(e));
@@ -139,11 +191,12 @@ export class Gizmo {
       const it = add(el, pos, { ...opts, label: key });
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('click', () => this._editLabel(key));
+      if ('xyz'.includes(key)) this._sizeHover(el, null);
       this.labels[key] = it;
     };
     label('x', (b, c, o) => [c.x, b.min.y - o * 0.75, b.min.z], { group: 'dims' });
     label('y', (b, c, o) => [b.max.x + o * 0.75, c.y, b.min.z], { group: 'dims' });
-    label('z', (b, c) => [b.min.x, b.min.y, c.z], { group: 'dims', dx: -30 });
+    label('z', (b, c, o) => [b.min.x - o * 0.53, b.min.y - o * 0.53, c.z], { group: 'dims' });
     label('e', (b, c) => [c.x, c.y, b.max.z], { group: 'elev', dx: 44, dy: -30 });
     label('rx', (b, c) => [b.min.x, b.min.y, b.min.z], { group: 'ruler', dx: -4, dy: 22 });
     label('ry', (b, c) => [b.min.x, b.min.y, b.min.z], { group: 'ruler', dx: -44, dy: 2 });
@@ -208,6 +261,33 @@ export class Gizmo {
     this.viewport.requestRender();
   }
 
+  /**
+   * Hovering a resize handle shows the sizes it changes; the mouse can then move onto a
+   * size to click it, so leaving waits a moment. `axes` null: keep what is shown (a size label).
+   */
+  _sizeHover(el, axes) {
+    el.addEventListener('pointerenter', () => {
+      clearTimeout(this._hoverTimer);
+      if (axes) this.hoverAxes = axes;
+      this.layout();
+    });
+    el.addEventListener('pointerleave', () => {
+      clearTimeout(this._hoverTimer);
+      this._hoverTimer = setTimeout(() => { this.hoverAxes = null; this.layout(); this.viewport.requestRender(); }, 700);
+    });
+  }
+
+  /** Which sizes to show now: all of them, or those the hovered / dragged handle changes. */
+  _shownAxes() {
+    const mode = dimsMode(this.editor.settings);
+    if (mode === 'off') return new Set();
+    if (mode === 'always') return new Set('xyz');
+    const set = new Set();
+    for (const a of [this.hoverAxes, this.dragAxes]) if (a) for (const k of a) set.add(k);
+    if (this.editingLabel && 'xyz'.includes(this.editingLabel)) set.add(this.editingLabel);
+    return set;
+  }
+
   refresh() {
     this._boxOnly();
     this._updateRuler();
@@ -239,7 +319,7 @@ export class Gizmo {
     const locked = ed.selection.size > 0 && ed.movableNodes().length === 0;
     const show = {
       edit: !!b && !locked && (tool === 'select' || tool === 'place') && !ed.placing,
-      dims: !!b && ed.settings.showDims !== false && tool !== 'align' && tool !== 'mirror' && tool !== 'split' && !ed.placing,
+      dims: !!b && dimsMode(ed.settings) !== 'off' && tool !== 'align' && tool !== 'mirror' && tool !== 'split' && !ed.placing,
       elev: !!b && !locked && tool === 'select' && (this.hoverLift || this.dragKind === 'lift' || Math.abs(b.min.z) > 1e-6),
       align: !!b && !locked && tool === 'align',
       mirror: !!b && !locked && tool === 'mirror',
@@ -247,6 +327,7 @@ export class Gizmo {
       ruler: !!b && !!ed.ruler,
     };
     if (this.dragKind === 'rotate') { show.dims = false; show.elev = false; }
+    const axes = show.dims ? this._shownAxes() : new Set();
     const p = {};
     this._layoutSplit(show.split);
     if (b) {
@@ -255,6 +336,7 @@ export class Gizmo {
       const v = new THREE.Vector3();
       for (const it of this.items) {
         if (!show[it.group] || (it.noArrows && ed.settings.moveArrows)) { it.el.style.display = 'none'; continue; }   // with move arrows on, the Z arrow takes over
+        if (it.group === 'dims' && !axes.has(it.label)) { it.el.style.display = 'none'; continue; }
         const arr = it.pos(b, c, o);
         v.set(arr[0], arr[1], arr[2]).applyMatrix4(ed.frame);
         vp.project(v, p);
@@ -272,6 +354,7 @@ export class Gizmo {
         }
         it.el.style.transform = `translate(${Math.round(p.x + (it.dx || 0))}px, ${Math.round(p.y + (it.dy || 0))}px) translate(-50%, -50%)`;
       }
+      this._layoutDimLines(b, axes, o);
       if (!this.editingLabel) {
         const u = ed.units;
         if (ed.split) this.splitLabel.textContent = '↕ ' + formatLength(ed.split.offset, u);
@@ -292,6 +375,7 @@ export class Gizmo {
       }
     } else {
       for (const it of this.items) it.el.style.display = 'none';
+      this._layoutDimLines(null, axes, 0);
     }
     // ruler origin button
     if (ed.ruler) {
@@ -309,6 +393,26 @@ export class Gizmo {
       el.style.display = p.behind || !this.showNotes ? 'none' : '';
       el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
     }
+  }
+
+  _layoutDimLines(b, axes, o) {
+    const on = !!b && axes.size > 0;
+    if (!on) {
+      if (this.dimLines.visible) { this.dimLines.visible = false; this._dimsKey = ''; this.viewport.requestRender(); }
+      return;
+    }
+    // rebuilt only when the box, the zoom or the sizes shown change (layout runs every frame)
+    const key = [...axes].join('') + [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, o].map((v) => v.toFixed(4)).join(',');
+    const was = this.dimLines.visible;
+    this.dimLines.visible = true;
+    if (key === this._dimsKey) { if (!was) this.viewport.requestRender(); return; }
+    this._dimsKey = key;
+    this.dimLines.geometry.dispose();
+    this.dimLines.geometry = new THREE.BufferGeometry();
+    this.dimLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(dimensionSegments(b, axes, o), 3));
+    this.dimLines.matrix.copy(this.editor.frame);
+    this.dimLines.updateMatrixWorld(true);
+    this.viewport.requestRender();
   }
 
   // ---------------------------------------------------------------- drags
@@ -365,7 +469,10 @@ export class Gizmo {
     const c0 = b0.getCenter(new THREE.Vector3());
     const size0 = b0.getSize(new THREE.Vector3());
     const snapSize = (v) => Math.max(ed.snap > 0 ? ed.snap : MIN_SIZE, ed.snapValue(v));
+    const axes = Object.keys(which).join('');
+    this.dragAxes = axes;
     this._drag(e, 'scale', (ev) => {
+      this.dragAxes = ev.shiftKey ? 'xyz' : axes;   // Shift resizes all three
       const alt = ev.altKey;
       let sx = 1, sy = 1, sz = 1;
       if (which.z != null) {
@@ -399,7 +506,7 @@ export class Gizmo {
       if (which.x == null && !alt) pivot.x = ev.shiftKey ? c0.x : pivot.x;
       if (which.y == null && !alt) pivot.y = ev.shiftKey ? c0.y : pivot.y;
       ed.applyLocal(nodes, start, about(pivot, S(sx, sy, sz)));
-    });
+    }, () => { this.dragAxes = null; });
   }
 
   _liftDrag(e) {

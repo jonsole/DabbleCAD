@@ -178,6 +178,8 @@ storage instead and are separate from the desktop library.
   **Corner** to move corners. Drag the arrows or type a distance. Moves stay editable
   and work on groups too.
 - Resize, rotate, lift, mirror, align, and type exact dimensions.
+- Hover a resize handle to see the sizes it changes, drawn with arrows; click one to type it.
+  Settings → Dimensions shows them Always, On hover (the default) or Off.
 - **Dimensions in mm:** the basic shapes show their real sizes in the inspector's **Dimensions**
   section: a cylinder's diameter, radius, circumference and height; a tube's outer and inner
   diameters and wall thickness; a polygon's width across corners and flats, side length and

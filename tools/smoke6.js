@@ -75,6 +75,32 @@ const pb2 = ed.bounds([pyr]); check('arrow-keys', Math.abs(pb2.min.x - pb.min.x 
   check('arrows-top-view', JSON.stringify(top) === '[[1,0],[0,1]]', top);
   turn(home[0], home[1]);
 }
+// sizes, Tinkercad style: none until a resize handle is hovered, then only the ones it changes, with arrows
+{
+  const g = app.gizmo;
+  const vis = () => ['x', 'y', 'z'].filter((k) => g.labels[k].el.style.display !== 'none').join('');
+  const enter = (el) => { el.dispatchEvent(new PointerEvent('pointerenter')); g.layout(); };
+  const leave = (el) => { el.dispatchEvent(new PointerEvent('pointerleave')); };
+  app.patchSettings({ showDims: 'hover' }); g.refresh();
+  check('dims-hidden', vis() === '' && !g.dimLines.visible, vis());
+  const corner = document.querySelector('.gz-corner:not(.gz-top)'), topH = document.querySelector('.gz-top');
+  const edges = [...document.querySelectorAll('.gz-edge')];
+  enter(corner);
+  const segs = g.dimLines.geometry.getAttribute('position').count / 2;
+  check('dims-corner', vis() === 'xy' && g.dimLines.visible && segs === 14, [vis(), segs]);   // 2 sizes x (2 extension lines + the line + 2 arrowheads of 2 strokes)
+  leave(corner); enter(topH); check('dims-top', vis() === 'z', vis());
+  leave(topH); enter(edges[0]); check('dims-edge', vis() === 'x', vis());
+  // moving onto the size keeps it, so it can be clicked; then it goes after a moment
+  leave(edges[0]); enter(g.labels.x.el); await wait(800); check('dims-label-stays', vis() === 'x', vis());
+  leave(g.labels.x.el); await wait(800); g.layout(); check('dims-gone', vis() === '' && !g.dimLines.visible, vis());
+  // typing a size shows that one; Tab moves to the next
+  g._editLabel('x'); g.layout(); check('dims-editing', vis() === 'x', vis());
+  document.querySelector('.gz-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(20); g.layout();
+  app.patchSettings({ showDims: 'always' }); g.layout(); check('dims-always', vis() === 'xyz' && g.dimLines.visible, vis());
+  app.patchSettings({ showDims: 'off' }); enter(corner); check('dims-off', vis() === '' && !g.dimLines.visible, vis()); leave(corner);
+  app.patchSettings({ showDims: true }); g.hoverAxes = null; g.layout(); check('dims-old-setting', vis() === '', vis());   // an old "on" means On hover
+  app.patchSettings({ showDims: 'hover' }); g.hoverAxes = null; g.layout();
+}
 key('d'); check('key-drop', Math.abs(ed.bounds([pyr]).min.z) < 1e-9);
 key('h'); check('key-hole', pyr.hole === true); key('s'); check('key-solid', pyr.hole === false);
 key('t'); check('key-transparent', pyr.transparent === true); key('t');

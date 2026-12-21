@@ -15,7 +15,7 @@ const LS = {
 
 const BROWSER_DEFAULTS = {
   theme: 'dark', gpu: 'auto', gpuAutoDisabled: false, antialias: true, shadows: true, edges: false,
-  zoomInvert: false, orbitSpeed: 1, zoomSpeed: 1, autosave: true, units: 'mm', snap: 1, showDims: true,
+  zoomInvert: false, orbitSpeed: 1, zoomSpeed: 1, autosave: true, units: 'mm', snap: 1, showDims: 'hover',
   projection: 'perspective', hardwareAcceleration: true, platform: 'browser',
   version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.0.0', // from package.json at build time
 };
