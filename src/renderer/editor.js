@@ -49,6 +49,7 @@ function edgeThinMaterial() {
 
 const SEL_COLOR = 0x29c5ff;
 const selLineMat = new THREE.LineBasicMaterial({ color: SEL_COLOR });
+const anchorLineMat = new THREE.LineBasicMaterial({ color: 0xff7043 }); // Align: the object that stays still
 const edgeLineMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32 });
 
 function makeHoleMaterial() {
@@ -93,6 +94,7 @@ export class Editor extends Emitter {
     this.hasFrame = false;
     this.ruler = null; // { x, y } in frame coordinates
     this.alignAnchor = null;
+    this.alignFrom = null; // Align with an anchor: the side of the others that goes to it (null: the same side)
     this.clipboard = null;
     this.pasteCount = 0;
     this.dupState = null;
@@ -157,7 +159,8 @@ export class Editor extends Emitter {
     this.doc.notes = state.notes.map((n) => ({ ...n, pos: [...n.pos] }));
     this.doc.variables = (state.variables || []).map((v) => ({ ...v }));
     const ids = new Set(this.doc.nodes.map((n) => n.id));
-    this.selection = new Set(state.selection.filter((id) => ids.has(id)));
+    // while aligning, undo keeps the objects being aligned selected
+    this.selection = new Set((this.tool === 'align' ? [...this.selection] : state.selection).filter((id) => ids.has(id)));
     if (this.edgeMode) {
       const em = this.edgeMode;
       if (!ids.has(em.id)) em.id = null;
@@ -165,7 +168,7 @@ export class Editor extends Emitter {
     }
     if (this.parts) this.parts.reset();
     this.dupState = null;
-    this.alignAnchor = null;
+    if (!this.selection.has(this.alignAnchor)) this.alignAnchor = null; // undoing an align keeps its anchor
     this.sync();
     this.emit('doc', {});
     this.emit('selection');
@@ -271,7 +274,8 @@ export class Editor extends Emitter {
     const picking = (this.edgeMode && this.edgeMode.id === mesh.userData.id) || (this.parts && this.parts.active && this.parts.id === mesh.userData.id);
     // while picking edges, the shape keeps its ordinary edge lines (if shown) instead of the
     // selection outline; selected edges are drawn on top
-    const want = selected && !picking ? selLineMat : this.settings.edges ? edgeLineMat : null;
+    const anchor = this.tool === 'align' && this.alignAnchor === mesh.userData.id;
+    const want = selected && !picking ? (anchor ? anchorLineMat : selLineMat) : this.settings.edges ? edgeLineMat : null;
     let line = mesh.userData.line;
     if (!want) {
       if (line) { mesh.remove(line); mesh.userData.line = null; }
@@ -412,7 +416,8 @@ export class Editor extends Emitter {
     if (was && (part(this.tool) || this.tool === 'edges') && this.node(was)) this.selection = new Set([was]);
     if (this.tool === 'edges' && !this.edgeMode) this._startEdgeTool();
     if (part(this.tool) && !this.parts.active) this.parts.start(this.tool);
-    if (this.tool !== 'align') this.alignAnchor = null;
+    if (this.tool !== 'align') this.alignFrom = null;
+    if (this.tool !== 'align' && this.alignAnchor) { this.alignAnchor = null; this.refreshOutlines(); }
     if (this.tool === 'split' && !this._startSplit()) this.tool = 'select';
     if (this.tool !== 'split') this.split = null;
     this.viewport.canvas.style.cursor = ['workplane', 'ruler', 'note'].includes(this.tool) ? 'crosshair' : '';
@@ -801,9 +806,11 @@ export class Editor extends Emitter {
     }
     if (!hit) return this._marquee(e);
     const node = hit.node;
-    if (this.tool === 'align' && this.selection.has(node.id) && !e.shiftKey) {
+    if (this.tool === 'align' && !e.shiftKey) {
+      // the object clicked stays still and the others line up with it (clicked again: let go of it);
+      // one that wasn't selected joins the selection
       this.alignAnchor = this.alignAnchor === node.id ? null : node.id;
-      this.emit('selection');
+      this.select([node.id], { add: true });
       return;
     }
     if (e.shiftKey) { this.select([node.id], { toggle: true }); return; }
@@ -1370,19 +1377,24 @@ export class Editor extends Emitter {
     this.emit('selection');
   }
 
-  /** axis: 'x'|'y'|'z', mode: 'min'|'center'|'max'. preview = don't commit (returns restore fn). */
-  align(axis, mode, preview = false) {
+  /**
+   * axis: 'x'|'y'|'z', mode: 'min'|'center'|'max'. preview = don't commit (returns restore fn).
+   * `from`: with an anchor, the side of the other objects that goes to the anchor's `mode` side
+   * (max to min puts them against it); the same side if not given.
+   */
+  align(axis, mode, preview = false, from = null) {
     const nodes = this.movableNodes();
     if (!nodes.length) return () => {};
     const anchor = this.alignAnchor && this.node(this.alignAnchor);
     const ref = this.bounds(anchor ? [anchor] : this.selectedNodes());
-    const pos = (b) => (mode === 'min' ? b.min[axis] : mode === 'max' ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2);
+    const pos = (b, side) => (side === 'min' ? b.min[axis] : side === 'max' ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2);
+    const own = (anchor && from) || mode;
     const start = this.startMatrices(nodes);
     for (const n of nodes) {
       if (anchor && n.id === anchor.id) continue;
       const b = this.bounds([n]);
       if (b.isEmpty()) continue;
-      const d = pos(ref) - pos(b);
+      const d = pos(ref, mode) - pos(b, own);
       this.applyLocal([n], start, T(axis === 'x' ? d : 0, axis === 'y' ? d : 0, axis === 'z' ? d : 0));
     }
     if (preview) {

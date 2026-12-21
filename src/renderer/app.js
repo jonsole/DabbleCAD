@@ -224,7 +224,7 @@ export class App {
     ed.on('history', () => this._updateButtons());
     ed.on('tool', () => { this._updateButtons(); this._updateBanner(); });
     ed.on('split', () => this._syncSplitBanner());
-    ed.on('selection', () => { if (ed.tool === 'split') this._syncSplitBanner(); });
+    ed.on('selection', () => { if (ed.tool === 'split') this._syncSplitBanner(); else if (ed.tool === 'align') this._updateBanner(); });
     ed.on('editing', () => { this._updateBanner(); this._updateButtons(); });
     ed.on('busy', (on) => this.viewEl.classList.toggle('busy', on));
     // a linked box that was changed directly (dragged, typed, turned) stops following its formula
@@ -848,14 +848,32 @@ export class App {
       ruler: 'Click the workplane to place the ruler.',
       note: 'Click a shape or the workplane to pin a note.',
       place: 'Click on the workplane to place the shape.',
-      align: 'Click a dot to align. Click a selected shape to make it the anchor.',
+      align: 'Click a dot to align. Click an object to keep it still: the others line up with it.',
       mirror: 'Click an arrow to flip the selection.',
     }[ed.tool];
     clear(this.banner);
     if (ed.tool === 'split' && ed.split) { this._splitBanner(); return; }
+    if (ed.tool === 'align' && ed.alignAnchor) { this._alignBanner(); return; }
     if (text) this.banner.append(h('span', {}, text), h('kbd', {}, 'Esc'));
     else if (ed.editing) this.banner.append(h('span', {}, 'Editing the parts of a group. Move, resize, add or delete parts, then finish.'), button({ label: 'Done', cls: 'btn-primary', onClick: () => ed.exitGroup() }));
     else if (ed.hasFrame) this.banner.append(h('span', {}, 'Temporary workplane active.'), button({ label: 'Reset workplane', cls: 'btn-outline', onClick: () => { ed.setFrame(null); this._updateBanner(); } }));
+  }
+
+  /** Align with an object held still: which side of the others goes to the dot clicked on it. */
+  _alignBanner() {
+    const ed = this.editor;
+    const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Side of the others' });
+    for (const [id, label, title] of [
+      [null, 'Same side', 'Left to left, middle to middle, right to right'],
+      ['min', 'Left / front / bottom', 'Their left, front or bottom goes to the dot you click'],
+      ['center', 'Middle', 'Their middle goes to the dot you click'],
+      ['max', 'Right / back / top', 'Their right, back or top goes to the dot you click'],
+    ]) {
+      const b = button({ label, title, cls: ed.alignFrom === id ? 'active' : '', onClick: () => { ed.alignFrom = id; this._updateBanner(); } });
+      b.dataset.side = id || 'same';
+      seg.append(b);
+    }
+    this.banner.append(h('div', { class: 'align-sides' }, h('span', {}, 'Click a dot on the orange object. The side of the others that goes there:'), seg), h('kbd', {}, 'Esc'));
   }
 
   /** Split tool controls: plane position and angles, presets, Apply / Cancel. */

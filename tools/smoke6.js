@@ -454,5 +454,46 @@ await shot('s-final');
   check('sketch-shape', ed.doc.nodes.length === before + 1 && sn.params.polys.length === 1 && sn.params.polys[0].holes.length === 1 && out.sketch[2] === 40 && out.sketch[3] === 30 && out.sketch[4] === 10 && !!sn.params.sketch, out.sketch);
   check('sketch-solid', lib.solid.inspectSolid(lib.geometry.getGeometry(sn)).closed === true);
 }
+// Align: the object clicked stays still, the others line up with it
+{
+  const was = [...ed.selection], count = ed.doc.nodes.length;
+  const mk = (x, y) => { const n = lib.shapes.nodeFromCatalog(lib.shapes.CATALOG.find((c) => c.id === 'box')); ed.placeAt(n, x, y); ed.addNode(n); return n; };
+  const a = mk(-60, 30), b = mk(-20, 50), c = mk(-60, 80);
+  const minX = (n) => +ed.bounds([ed.node(n.id)]).min.x.toFixed(4);
+  const click = (n) => {
+    const real = ed.pickNode; ed.pickNode = () => ({ node: ed.node(n.id) });   // other cards may cover the shape in a small window
+    try { ed._leftDown({ button: 0, shiftKey: false }); } finally { ed.pickNode = real; }
+  };
+  const tag = () => app.gizmo.anchorTag.style.display !== 'none';
+  const colour = (n) => ed.meshes.get(n.id).userData.line.material.color.getHex();
+  ed.select([a.id, b.id]); ed.setTool('align');
+  check('align-no-anchor', !tag() && ed.alignAnchor === null);
+  click(b); app.gizmo.layout();
+  check('align-anchor-shown', ed.alignAnchor === b.id && tag() && colour(b) === 0xff7043 && colour(a) !== 0xff7043, [ed.alignAnchor, colour(b)]);
+  const x0 = minX(b);
+  // the dot itself: the leftmost X one, now around the object that stays still
+  document.querySelector('.gz-align').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  check('align-to-anchor', minX(b) === x0 && minX(a) === x0, [minX(a), minX(b), x0]);
+  await ed.undo(); app.gizmo.layout();
+  check('align-undo-keeps-anchor', ed.alignAnchor === b.id && tag() && minX(a) !== x0 && colour(b) === 0xff7043, [ed.alignAnchor, minX(a)]);
+  click(c);   // not selected before: joins, and is now the one that stays
+  check('align-click-adds', ed.selection.size === 3 && ed.alignAnchor === c.id, [ed.selection.size, ed.alignAnchor]);
+  const cx = minX(c); ed.align('x', 'min');
+  check('align-to-added', minX(a) === cx && minX(b) === cx && minX(c) === cx, [minX(a), minX(b), cx]);
+  // a different side: their right against its left, then their left on its middle
+  const side = (id) => document.querySelector(`[data-side="${id}"]`);
+  const box = (n) => ed.bounds([ed.node(n.id)]);
+  side('max').click(); check('align-side-shown', ed.alignFrom === 'max' && side('max').classList.contains('active'), ed.alignFrom);
+  { const r = [...document.querySelectorAll('[data-side]')]; check('align-side-fits', r.length === 4 && r.every((x) => x.scrollWidth <= x.clientWidth + 1), r.map((x) => [x.scrollWidth, x.clientWidth])); }
+  document.querySelector('.gz-align').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  check('align-right-to-left', minX(c) === cx && [a, b].every((n) => Math.abs(box(n).max.x - cx) < 1e-6), [box(a).max.x, box(b).max.x, cx]);
+  ed.align('x', 'center', false, 'min');
+  check('align-left-to-middle', Math.abs(minX(a) - (box(c).min.x + box(c).max.x) / 2) < 1e-3, minX(a));
+  side('same').click(); check('align-side-same', ed.alignFrom === null);
+  click(c); app.gizmo.layout(); check('align-let-go', ed.alignAnchor === null && ed.selection.size === 3 && !tag());
+  click(c); ed.setTool('select'); check('align-done', ed.alignAnchor === null && colour(c) !== 0xff7043);
+  ed.select([a.id, b.id, c.id]); ed.deleteSelection(); ed.select(was);
+  check('align-cleaned', ed.doc.nodes.length === count, ed.doc.nodes.length);
+}
 out.fails = fails; out.csg = lib.geometry.stats;
 return out;

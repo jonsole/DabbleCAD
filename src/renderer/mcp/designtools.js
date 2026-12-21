@@ -336,10 +336,10 @@ export function designTools() {
     {
       name: 'align_objects', title: 'Align',
       description: 'Line objects up along an axis, like the Align tool: their min sides, centres or max sides meet (on the anchor object if given, otherwise on the box around them all).',
-      inputSchema: obj({ ids, axis: { type: 'string', enum: AXES }, to: { type: 'string', enum: ['min', 'center', 'max'] }, anchor: { type: 'string', description: 'Id of an object that stays put' } }, ['ids', 'axis', 'to']),
+      inputSchema: obj({ ids, axis: { type: 'string', enum: AXES }, to: { type: 'string', enum: ['min', 'center', 'max'] }, anchor: { type: 'string', description: 'Id of an object that stays put' }, from: { type: 'string', enum: ['min', 'center', 'max'], description: 'With anchor: the side of the others that goes to the anchor\'s `to` side, e.g. to min + from max puts them against its left (default: the same side)' } }, ['ids', 'axis', 'to']),
       run: async (a, { editor }) => {
         a.ids.forEach((id) => writable(editor, id));
-        await withSelection(editor, a.ids, () => { editor.alignAnchor = a.anchor || null; editor.align(a.axis, a.to); editor.alignAnchor = null; });
+        await withSelection(editor, a.ids, () => { editor.alignAnchor = a.anchor || null; editor.align(a.axis, a.to, false, a.from || null); editor.alignAnchor = null; });
         return { data: { objects: a.ids.map((id) => describe(editor, editor.node(id))) } };
       },
     },

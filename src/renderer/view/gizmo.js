@@ -213,14 +213,19 @@ export class Gizmo {
         : axis === 'y' ? [b.min.x - o * 1.7, along(b, c, 'y', k), b.min.z]
           : [b.max.x + o * 0.9, b.max.y + o * 0.9, along(b, c, 'z', k)]), { group: 'align' });
       let restore = null;
-      el.addEventListener('pointerenter', () => { if (!restore) { restore = this.editor.align(axis, mode, true); this._boxOnly(); } });
+      el.addEventListener('pointerenter', () => { if (!restore) { restore = this.editor.align(axis, mode, true, this.editor.alignFrom); this._boxOnly(); } });
       el.addEventListener('pointerleave', () => { if (restore) { restore(); restore = null; this._boxOnly(); } });
       el.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         if (restore) { restore(); restore = null; }
-        this.editor.align(axis, mode);
+        this.editor.align(axis, mode, false, this.editor.alignFrom);
       });
     });
+    // the object the others line up with
+    this.anchorTag = h('div', { class: 'gz-anchor' }, 'Stays still');
+    this.anchorTag.style.display = 'none';
+    this.layer.append(this.anchorTag);
+    add(this.anchorTag, (b, c) => [c.x, c.y, b.max.z], { group: 'anchor', dy: -20 });
     // mirror arrows
     for (const axis of ['x', 'y', 'z']) {
       const el = this._handle('gz-mirror gz-mirror-' + axis, `Mirror along ${axis.toUpperCase()}`, icon('flip', 22));
@@ -326,6 +331,10 @@ export class Gizmo {
       split: !!b && !!ed.split && tool === 'split',
       ruler: !!b && !!ed.ruler,
     };
+    // with an object chosen to stay still, the dots go round it: that is what the others line up with
+    const anchor = show.align && ed.alignAnchor ? ed.node(ed.alignAnchor) : null;
+    const ab = anchor ? ed.bounds([anchor]) : null;
+    show.anchor = !!ab && !ab.isEmpty();
     if (this.dragKind === 'rotate') { show.dims = false; show.elev = false; }
     const axes = show.dims ? this._shownAxes() : new Set();
     const p = {};
@@ -334,10 +343,11 @@ export class Gizmo {
       const c = b.getCenter(new THREE.Vector3());
       const o = vp.unitsPerPixel(c.clone().applyMatrix4(ed.frame)) * 30;
       const v = new THREE.Vector3();
+      const ac = show.anchor ? ab.getCenter(new THREE.Vector3()) : null;
       for (const it of this.items) {
         if (!show[it.group] || (it.noArrows && ed.settings.moveArrows)) { it.el.style.display = 'none'; continue; }   // with move arrows on, the Z arrow takes over
         if (it.group === 'dims' && !axes.has(it.label)) { it.el.style.display = 'none'; continue; }
-        const arr = it.pos(b, c, o);
+        const arr = ac && (it.group === 'align' || it.group === 'anchor') ? it.pos(ab, ac, o) : it.pos(b, c, o);
         v.set(arr[0], arr[1], arr[2]).applyMatrix4(ed.frame);
         vp.project(v, p);
         if (p.behind) { it.el.style.display = 'none'; continue; }

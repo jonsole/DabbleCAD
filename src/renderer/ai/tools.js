@@ -420,16 +420,17 @@ export const TOOLS = [
   },
   {
     name: 'align', kind: 'edit',
-    description: 'Line shapes up along an axis: min (left / front / bottom sides), center, or max (right / back / top sides), relative to their combined bounding box. With anchorId, they line up with that shape instead (it does not move).',
-    inputSchema: obj({ ids: ids('At least two ids.'), axis: { type: 'string', enum: AX }, mode: { type: 'string', enum: ['min', 'center', 'max'] }, anchorId: str('Shape to line up with (optional; must be one of ids).') }, ['ids', 'axis', 'mode']),
+    description: 'Line shapes up along an axis: min (left / front / bottom sides), center, or max (right / back / top sides), relative to their combined bounding box. With anchorId, they line up with that shape instead (it does not move); fromSide then picks a different side of the others to put there (mode min + fromSide max: their right side against its left).',
+    inputSchema: obj({ ids: ids('At least two ids.'), axis: { type: 'string', enum: AX }, mode: { type: 'string', enum: ['min', 'center', 'max'] }, anchorId: str('Shape to line up with (optional; must be one of ids).'), fromSide: { type: 'string', enum: ['min', 'center', 'max'], description: 'With anchorId: the side of the other shapes that goes to the anchor\'s mode side (default: the same side).' } }, ['ids', 'axis', 'mode']),
     summary: (i) => `align ${i.axis} ${i.mode}`,
     run: ({ editor: ed }, i) => {
       const nodes = nodesFor(ed, i.ids);
       if (nodes.length < 2) throw new ToolError('Aligning needs at least two shapes.');
       if (i.anchorId && !i.ids.includes(i.anchorId)) throw new ToolError('anchorId must be one of ids.');
+      if (i.fromSide && !i.anchorId) throw new ToolError('fromSide needs an anchorId.');
       focus(ed, nodes);
       ed.alignAnchor = i.anchorId || null;
-      ed.align(i.axis, i.mode);
+      ed.align(i.axis, i.mode, false, i.fromSide || null);
       ed.alignAnchor = null;
       return nodes.map((n) => nodeInfo(ed, n));
     },
